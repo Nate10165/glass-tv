@@ -1,0 +1,44 @@
+name: Build Glass TV APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download source code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare Android tools
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Build Glass TV
+        working-directory: launcher
+        run: |
+          bash gradlew testReleaseUnitTest assembleRelease
+
+      - name: Verify APK signature
+        working-directory: launcher
+        run: |
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify app/build/outputs/apk/release/app-release.apk
+
+      - name: Save APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Glass-TV
+          path: launcher/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
