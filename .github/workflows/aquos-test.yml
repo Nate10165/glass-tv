@@ -1,0 +1,978 @@
+name: AQUOS Home Test
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Apply AQUOS source changes to this run only
+        run: |
+          set -eu
+          git apply --whitespace=nowarn - <<'AQUOS_END'
+          diff --git a/launcher/app/build.gradle b/launcher/app/build.gradle
+          index 4579341..a7764f8 100644
+          --- a/launcher/app/build.gradle
+          +++ b/launcher/app/build.gradle
+          @@ -7,7 +7,7 @@ android {
+               compileSdk 34
+           
+               defaultConfig {
+          -        applicationId 'com.gathin.tvhome'
+          +        applicationId 'com.gathin.tvhome.aquos'
+                   minSdk 26
+                   targetSdk 34
+                   versionCode 4
+          diff --git a/launcher/app/src/main/AndroidManifest.xml b/launcher/app/src/main/AndroidManifest.xml
+          index a17f810..c7f55ee 100644
+          --- a/launcher/app/src/main/AndroidManifest.xml
+          +++ b/launcher/app/src/main/AndroidManifest.xml
+          @@ -33,7 +33,7 @@
+               </queries>
+           
+               <application
+          -        android:label="@string/app_name"
+          +        android:label="AQUOS Home"
+                   android:icon="@mipmap/ic_launcher"
+                   android:banner="@drawable/banner"
+                   android:theme="@style/Theme.TvHome"
+          @@ -41,7 +41,7 @@
+                   android:localeConfig="@xml/locales_config">
+           
+                   <activity
+          -            android:name=".MainActivity"
+          +            android:name="com.gathin.tvhome.MainActivity"
+                       android:exported="true"
+                       android:launchMode="singleTask"
+                       android:stateNotNeeded="true"
+          @@ -61,8 +61,9 @@
+                       </intent-filter>
+                   </activity>
+           
+          +        <activity android:name="com.gathin.tvhome.PhotoPreview" android:exported="false" android:screenOrientation="landscape" />
+                   <activity
+          -            android:name=".HomeSettingsActivity"
+          +            android:name="com.gathin.tvhome.HomeSettingsActivity"
+                       android:exported="false"
+                       android:taskAffinity=""
+                       android:excludeFromRecents="true"
+          @@ -70,8 +71,8 @@
+                   <!-- Home button for remotes that send KEYCODE_ALL_APPS (Xiaomi). Opt-in: HOME_KEY_SERVICE=1
+                        build-and-install.sh; see HomeKeyService. -->
+                   <service
+          -            android:name=".HomeKeyService"
+          -            android:label="@string/home_key_name"
+          +            android:name="com.gathin.tvhome.HomeKeyService"
+          +            android:label="AQUOS • Hold Home"
+                       android:exported="true"
+                       android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                       <intent-filter>
+          @@ -85,8 +86,8 @@
+                   <!-- Screensaver: pick it in Settings, or `settings put secure screensaver_components
+                        com.gathin.tvhome/.ClockDream` over adb. -->
+                   <service
+          -            android:name=".ClockDream"
+          -            android:label="@string/dream_name"
+          +            android:name="com.gathin.tvhome.ClockDream"
+          +            android:label="Bako • AQUOS"
+                       android:exported="true"
+                       android:permission="android.permission.BIND_DREAM_SERVICE">
+                       <intent-filter>
+          @@ -97,9 +98,9 @@
+           
+                   <!-- The remote's Input button (KEYCODE_TV) opens the input switcher; see InputKeyService. -->
+                   <service
+          -            android:name=".InputKeyService"
+          +            android:name="com.gathin.tvhome.InputKeyService"
+                       android:exported="false"
+          -            android:label="@string/app_name"
+          +            android:label="AQUOS Home"
+                       android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                       <intent-filter>
+                           <action android:name="android.accessibilityservice.AccessibilityService" />
+          diff --git a/launcher/app/src/main/java/com/gathin/tvhome/Album.java b/launcher/app/src/main/java/com/gathin/tvhome/Album.java
+          new file mode 100644
+          index 0000000..db29e59
+          --- /dev/null
+          +++ b/launcher/app/src/main/java/com/gathin/tvhome/Album.java
+          @@ -0,0 +1,104 @@
+          +package com.gathin.tvhome;
+          +
+          +import android.content.Context;
+          +import android.graphics.*;
+          +import android.graphics.drawable.GradientDrawable;
+          +import android.os.Handler;
+          +import android.os.Looper;
+          +import android.view.*;
+          +import android.widget.*;
+          +import java.io.File;
+          +import java.util.concurrent.*;
+          +import org.json.*;
+          +
+          +final class Album extends FrameLayout {
+          +    static JSONObject load(Context c) {
+          +        File dir = c.getExternalFilesDir(null);
+          +        return dir == null ? null : Config.read(new File(dir,"bako-captions.json"));
+          +    }
+          +    static String[] lookup(JSONObject index,File file) {
+          +        JSONArray a = index==null ? null : index.optJSONArray("slides");
+          +        if (a==null || file==null) return null;
+          +        for (int n=0;n<a.length();n++) {
+          +            JSONObject s=a.optJSONObject(n);
+          +            if (s!=null && file.getName().equals(s.optString("file")))
+          +                return new String[]{s.optString("title"),s.optString("description"),index.optString("location")};
+          +        }
+          +        return null;
+          +    }
+          +
+          +    final Config cfg;
+          +    final JSONObject index;
+          +    final Handler main=new Handler(Looper.getMainLooper());
+          +    final ExecutorService decoder=Executors.newSingleThreadExecutor();
+          +    final ImageView[] photo=new ImageView[2];
+          +    final TextView title,where,desc;
+          +    final LinearLayout info,clock;
+          +    int current=0,layer=0;
+          +    boolean stopped;
+          +    int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
+          +    TextView text(LinearLayout box,int size){
+          +        TextView t=new TextView(getContext());
+          +        t.setTypeface(getResources().getFont(R.font.outfit));
+          +        t.setTextColor(Color.WHITE);t.setTextSize(size);t.setShadowLayer(dp(3),0,1,0x99000000);
+          +        box.addView(t);return t;
+          +    }
+          +    Album(Context c){
+          +        super(c);
+          +        cfg=Config.load(c);index=load(c);
+          +        setBackgroundColor(Color.BLACK);
+          +        for(int i=0;i<2;i++){
+          +            photo[i]=new ImageView(c);photo[i].setScaleType(ImageView.ScaleType.CENTER_CROP);
+          +            addView(photo[i],new LayoutParams(-1,-1));
+          +        }
+          +        View shade=new View(c);
+          +        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,new int[]{0xba03111c,0,0x30000000}));
+          +        addView(shade,new LayoutParams(-1,-1));
+          +        info=new LinearLayout(c);info.setOrientation(LinearLayout.VERTICAL);
+          +        LayoutParams p=new LayoutParams((int)(getResources().getDisplayMetrics().widthPixels*.49),-2,Gravity.BOTTOM|Gravity.LEFT);
+          +        p.leftMargin=dp(46);p.bottomMargin=dp(36);addView(info,p);
+          +        title=text(info,30);where=text(info,11);where.setLetterSpacing(.12f);where.setAllCaps(true);
+          +        desc=text(info,14);desc.setPadding(0,dp(7),0,0);
+          +        clock=new LinearLayout(c);clock.setOrientation(LinearLayout.VERTICAL);
+          +        clock.setGravity(Gravity.CENTER);clock.setPadding(dp(22),dp(8),dp(22),dp(11));
+          +        GradientDrawable chip=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0x7545525c,0x8513212a});
+          +        chip.setCornerRadius(dp(26));chip.setStroke(dp(1),0x88ffffff);clock.setBackground(chip);
+          +        clock.addView(Centre.clock(c,"h:mm a",36));clock.addView(Centre.clock(c,"dd MMM",14));
+          +        p=new LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);p.rightMargin=dp(46);p.topMargin=dp(34);addView(clock,p);
+          +        if(cfg.wallpapers.isEmpty()){title.setText("AQUOS Home");desc.setText("Load the Bako theme to see the slideshow.");}
+          +        else {
+          +            current=Math.max(0,c.getSharedPreferences("wallpaper",0).getInt("index",0))%cfg.wallpapers.size();
+          +            next();
+          +        }
+          +    }
+          +    void next(){
+          +        if(stopped)return;
+          +        File f=cfg.wallpapers.get(current);
+          +        current=(current+1)%cfg.wallpapers.size();
+          +        decoder.execute(()->{
+          +            BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
+          +            BitmapFactory.decodeFile(f.getPath(),o);o.inJustDecodeBounds=false;o.inSampleSize=1;
+          +            while(o.outWidth/o.inSampleSize>1920||o.outHeight/o.inSampleSize>1080)o.inSampleSize*=2;
+          +            Bitmap b=BitmapFactory.decodeFile(f.getPath(),o);
+          +            main.post(()->{
+          +                if(stopped)return;
+          +                if(b!=null){
+          +                    ImageView old=photo[layer],v=photo[layer=1-layer];
+          +                    v.setImageBitmap(b);v.setAlpha(0f);
+          +                    // Keep both photographs below the clock and captions.
+          +                    if(layer==1) v.animate().alpha(1f).setDuration(750).withEndAction(()->old.setImageDrawable(null)).start();
+          +                    else {v.setAlpha(1f);old.animate().alpha(0f).setDuration(750).withEndAction(()->old.setImageDrawable(null)).start();}
+          +                    String[] s=lookup(index,f);
+          +                    info.animate().alpha(0f).setDuration(210).withEndAction(()->{
+          +                        title.setText(s==null?"":s[0]);where.setText(s==null?"":s[2]);desc.setText(s==null?"":s[1]);
+          +                        info.animate().alpha(1f).setDuration(460).start();
+          +                    }).start();
+          +                    clock.animate().translationY(dp((current%3)*5)).setDuration(900).start();
+          +                }
+          +                main.postDelayed(this::next,cfg.wallpaperIntervalMs>0?cfg.wallpaperIntervalMs:25000);
+          +            });
+          +        });
+          +    }
+          +    void stop(){stopped=true;main.removeCallbacksAndMessages(null);decoder.shutdownNow();}
+          +    @Override protected void onDetachedFromWindow(){stop();super.onDetachedFromWindow();}
+          +}
+          diff --git a/launcher/app/src/main/java/com/gathin/tvhome/Centre.java b/launcher/app/src/main/java/com/gathin/tvhome/Centre.java
+          new file mode 100644
+          index 0000000..059b626
+          --- /dev/null
+          +++ b/launcher/app/src/main/java/com/gathin/tvhome/Centre.java
+          @@ -0,0 +1,145 @@
+          +package com.gathin.tvhome;
+          +
+          +import android.app.*;
+          +import android.content.*;
+          +import android.graphics.*;
+          +import android.graphics.drawable.*;
+          +import android.provider.Settings;
+          +import android.view.*;
+          +import android.widget.*;
+          +
+          +/** D-pad menu. External windows use a translucent surface, never a capture of another app. */
+          +final class Centre {
+          +    final Context ctx;
+          +    final FrameLayout root;
+          +    final LinearLayout pill;
+          +    final TextClock date;
+          +    final Runnable inputs,back;
+          +    final boolean external;
+          +    final float scale;
+          +    final FrameLayout panel;
+          +    final TextView[] buttons=new TextView[9];
+          +    final ImageView[] symbols=new ImageView[3];
+          +    int pos=1;
+          +    boolean open;
+          +    static final int[][] MOVES={{0,3,0,1},{1,2,0,1},{1,4,0,2},{0,5,3,4},{2,7,3,4},{3,5,5,6},{3,6,5,7},{4,7,6,8},{4,8,7,8}};
+          +    static final String[] NAMES={"Power","Wi-Fi","Do Not Disturb","Audio","Sleep Timer","Inputs","Settings","Screensaver","Search"};
+          +    static final int[] BAR={R.drawable.ic_hdmi,R.drawable.ic_wifi,R.drawable.ic_settings};
+          +    static final int[] EXPANDED={android.R.drawable.ic_menu_view,android.R.drawable.ic_menu_manage,R.drawable.ic_settings};
+          +    static final int[] ICON={R.drawable.aq_power,R.drawable.ic_wifi,R.drawable.aq_moon,R.drawable.aq_audio,R.drawable.aq_timer,R.drawable.ic_hdmi,R.drawable.ic_settings,R.drawable.aq_photo,android.R.drawable.ic_menu_search};
+          +    int px(int n){return Math.round(n*scale);}
+          +    static TextClock clock(Context c,String format,int sp){
+          +        TextClock t=new TextClock(c);t.setFormat12Hour(format);t.setFormat24Hour(format);
+          +        t.setTextSize(sp);t.setTextColor(Color.WHITE);t.setTypeface(c.getResources().getFont(R.font.outfit));
+          +        t.setAllCaps(true);t.setIncludeFontPadding(false);t.setShadowLayer(5,0,1,0xcc000000);
+          +        return t;
+          +    }
+          +    Centre(Context c,FrameLayout frame,LinearLayout header,Runnable showInputs,Runnable exit){
+          +        ctx=c;root=frame;pill=header;inputs=showInputs;back=exit;
+          +        external=!(c instanceof Activity);
+          +        scale=c.getResources().getDisplayMetrics().heightPixels/540f;
+          +        pill.setGravity(Gravity.CENTER_VERTICAL);pill.setPadding(px(14),0,px(12),0);
+          +        LinearLayout time=new LinearLayout(c);time.setOrientation(LinearLayout.VERTICAL);
+          +        time.addView(clock(c,"h:mm a",17));date=clock(c,"dd MMM",11);date.setLetterSpacing(.12f);
+          +        date.setVisibility(View.GONE);time.addView(date);pill.addView(time,px(91),-2);
+          +        for(int i=0;i<3;i++){
+          +            ImageView v=symbols[i]=new ImageView(c);v.setImageResource(BAR[i]);
+          +            v.setColorFilter(Color.WHITE);v.setPadding(px(6),px(5),px(6),px(5));pill.addView(v,px(35),px(32));
+          +        }
+          +        TextView badge=new TextView(c);badge.setText("B");badge.setGravity(Gravity.CENTER);
+          +        badge.setTextColor(Color.WHITE);badge.setBackground(round(0xff28675c,16,0xafffffff));pill.addView(badge,px(28),px(28));
+          +        pill.setOnFocusChangeListener((v,focus)->refresh());
+          +        panel=new FrameLayout(c);panel.setVisibility(View.GONE);
+          +        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(px(328),px(365),Gravity.TOP|Gravity.RIGHT);
+          +        lp.topMargin=px(95);lp.rightMargin=px(46);root.addView(panel,lp);
+          +        for(int i=0;i<9;i++){
+          +            int id=i;
+          +            TextView t=buttons[i]=new TextView(c);t.setTextColor(Color.WHITE);
+          +            t.setTypeface(c.getResources().getFont(R.font.outfit));t.setTextSize(i==2?13:15);
+          +            t.setGravity(Gravity.CENTER);t.setContentDescription(NAMES[i]);
+          +            t.setShadowLayer(4,0,1,0xbb000000);
+          +            t.setText(i==2?"Do Not\nDisturb":i<5?NAMES[i]:"");
+          +            t.setCompoundDrawablePadding(px(8));
+          +            int size=px(i==0?55:i>4?29:24);
+          +            Drawable icon=c.getDrawable(ICON[i]).mutate();icon.setTint(Color.WHITE);icon.setBounds(0,0,size,size);
+          +            if(i==0)t.setCompoundDrawables(null,icon,null,null);
+          +            else {t.setCompoundDrawables(icon,null,null,null);t.setPadding(px(i>4?21:14),0,px(i>4?13:12),0);}
+          +            int x=i>=5?(i-5)*84:(i==0||i==3?2:170);
+          +            int y=i<2?2:i==2?92:i<5?182:272;
+          +            FrameLayout.LayoutParams box=new FrameLayout.LayoutParams(px(i>=5?72:156),px(i==0?168:i>=5?72:78));
+          +            box.leftMargin=px(x);box.topMargin=px(y);panel.addView(t,box);
+          +            t.setOnClickListener(v->activate(id));
+          +            if(!external)Backdrop.watch(t);
+          +        }
+          +        refresh();
+          +    }
+          +    GradientDrawable round(int color,int radius,int stroke){
+          +        GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(px(radius));d.setStroke(Math.max(1,px(1)),stroke);return d;
+          +    }
+          +    Drawable glass(View v,int radius){
+          +        Drawable tint=round(external?0xd522303e:0x81051621,radius,0x60ffffff);
+          +        return external?tint:new LayerDrawable(new Drawable[]{new GlassDrawable(v,px(radius),scale,null),tint});
+          +    }
+          +    void refresh(){
+          +        pill.setBackground(!open&&pill.isFocused()?glass(pill,25):null);
+          +        date.setVisibility(open?View.VISIBLE:View.GONE);
+          +        for(int i=0;i<3;i++)symbols[i].setImageResource((open?EXPANDED:BAR)[i]);
+          +        if(open)for(int i=0;i<9;i++){
+          +            TextView t=buttons[i];boolean selected=i==pos;int radius=i==0?36:42;
+          +            t.setBackground(selected?round(0xf3ffffff,radius,Color.WHITE):glass(t,radius));
+          +            t.setTextColor(selected?0xff122334:Color.WHITE);
+          +            t.setShadowLayer(selected?0:4,0,1,0x99000000);
+          +            for(Drawable d:t.getCompoundDrawables())if(d!=null)d.setTint(i==1?0xff399aff:selected?0xff122334:Color.WHITE);
+          +        }
+          +    }
+          +    void show(){
+          +        if(open)return;
+          +        open=true;pos=1;refresh();
+          +        panel.animate().cancel();panel.setVisibility(View.VISIBLE);panel.setPivotX(px(328));panel.setPivotY(0);
+          +        panel.setScaleX(.84f);panel.setScaleY(.74f);panel.setAlpha(0);
+          +        panel.animate().alpha(1).scaleX(1).scaleY(1).setDuration(220).start();
+          +    }
+          +    void close(boolean restore){
+          +        if(!open)return;
+          +        open=false;refresh();panel.animate().cancel();
+          +        panel.animate().alpha(0).scaleX(.86f).scaleY(.7f).setDuration(155)
+          +            .withEndAction(()->{if(!open)panel.setVisibility(View.GONE);}).start();
+          +        if(restore||external)back.run();
+          +    }
+          +    boolean key(KeyEvent e){
+          +        int k=e.getKeyCode(),dir=k-KeyEvent.KEYCODE_DPAD_UP;
+          +        boolean ok=k==KeyEvent.KEYCODE_DPAD_CENTER||k==KeyEvent.KEYCODE_ENTER||k==KeyEvent.KEYCODE_NUMPAD_ENTER;
+          +        boolean leave=k==KeyEvent.KEYCODE_BACK||k==KeyEvent.KEYCODE_ESCAPE;
+          +        if(!ok&&!leave&&(dir<0||dir>=4))return false;
+          +        if(e.getAction()!=KeyEvent.ACTION_DOWN)return true;
+          +        if(leave)close(true);
+          +        else if(ok){if(e.getRepeatCount()==0)activate(pos);}
+          +        else{pos=MOVES[pos][dir];refresh();}
+          +        return true;
+          +    }
+          +    void activate(int id){
+          +        if(!open)return;
+          +        close(id!=5);
+          +        if(id==5){inputs.run();return;}
+          +        if(id==0&&HomeKeyService.powerMenu())return;
+          +        Intent intent;
+          +        switch(id){
+          +            case 0: intent=new Intent(Settings.ACTION_SETTINGS);break;
+          +            case 1: intent=new Intent(Settings.ACTION_WIFI_SETTINGS);break;
+          +            case 2: intent=new Intent("android.settings.ZEN_MODE_SETTINGS");break;
+          +            case 3: intent=new Intent(Settings.ACTION_SOUND_SETTINGS);break;
+          +            case 4: intent=new Intent("android.settings.SLEEP_TIMER_SETTINGS");break;
+          +            case 7: intent=new Intent(ctx,PhotoPreview.class);break;
+          +            case 8: intent=new Intent("android.search.action.GLOBAL_SEARCH");break;
+          +            default: intent=new Intent(Settings.ACTION_SETTINGS);
+          +        }
+          +        if(id==0)toast("Use the remote power button or TV settings");
+          +        try{ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
+          +        catch(RuntimeException unavailable){
+          +            toast(NAMES[id]+" shortcut unavailable on this TV");
+          +            try{ctx.startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
+          +            catch(RuntimeException ignored){}
+          +        }
+          +    }
+          +    void toast(String msg){Toast.makeText(ctx,msg,Toast.LENGTH_SHORT).show();}
+          +}
+          diff --git a/launcher/app/src/main/java/com/gathin/tvhome/ClockDream.java b/launcher/app/src/main/java/com/gathin/tvhome/ClockDream.java
+          index 9f8ded9..ec76cb8 100644
+          --- a/launcher/app/src/main/java/com/gathin/tvhome/ClockDream.java
+          +++ b/launcher/app/src/main/java/com/gathin/tvhome/ClockDream.java
+          @@ -1,99 +1,19 @@
+           package com.gathin.tvhome;
+          -
+          -import android.graphics.Paint;
+          -import android.graphics.Rect;
+          -import android.os.Handler;
+          -import android.os.Looper;
+           import android.service.dreams.DreamService;
+          -import android.text.format.DateFormat;
+          -import android.util.TypedValue;
+          -import android.view.View;
+          -import android.view.ViewGroup;
+          -import android.widget.LinearLayout;
+          -import android.widget.TextClock;
+          +import android.graphics.*;
+           import android.widget.TextView;
+           
+          -import java.util.Locale;
+          -import java.util.Random;
+          -
+          -/**
+          - * Screensaver: a grey analog clock (see {@link ClockFace}) with the time and a short date beneath.
+          - * It sits in the middle of the screen and every minute shifts a few pixels around the centre, so
+          - * nothing burns in while it still reads as centred. No network, no images: cheap enough for a 1 GB TV.
+          - *
+          - * <p>Everything is sized from the screen's height, in the units the design was drawn in: a screen
+          - * 380 units tall.
+          - */
+           public class ClockDream extends DreamService {
+          -
+          -    private static final long MOVE_MS = 60_000L;
+          -    private static final float SCREEN_UNITS = 380f;
+          -
+          -    private final Handler handler = new Handler(Looper.getMainLooper());
+          -    private final Random random = new Random();
+          -    private View content;
+          -    private ClockFace face;
+          -
+          -    private final Runnable tick = new Runnable() {
+          -        @Override
+          -        public void run() {
+          -            moveClock();
+          -            handler.postDelayed(this, MOVE_MS);
+          -        }
+          -    };
+          -
+          -    @Override
+          -    public void onAttachedToWindow() {
+          +    private Album album;
+          +    @Override public void onAttachedToWindow(){
+                   super.onAttachedToWindow();
+          -        setInteractive(false);   // any key wakes the TV back to where it was
+          -        setFullscreen(true);
+          -        setScreenBright(false);
+          -        setContentView(R.layout.dream_clock);
+          -
+          -        content = findViewById(R.id.dreamContent);
+          -        face = new ClockFace(this);
+          -        ((ViewGroup) content).addView(face, 0, new LinearLayout.LayoutParams(
+          -                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+          -        TextClock date = findViewById(R.id.dreamDate);
+          -        // The month in short and the year (in capitals, see dream_clock.xml): OCT 21, 2026.
+          -        String pattern = DateFormat.getBestDateTimePattern(Locale.getDefault(), "MMMdyyyy");
+          -        date.setFormat12Hour(pattern);
+          -        date.setFormat24Hour(pattern);
+          -        View screen = (View) content.getParent();
+          -        screen.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+          -            if (b - t != ob - ot) size(b - t);
+          -        });
+          -        // Re-centre once the clock has its size for this screen.
+          -        content.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+          -            if (r - l != or - ol || b - t != ob - ot) placeClock();
+          -        });
+          +        setInteractive(false);setFullscreen(true);setScreenBright(false);
+          +        album=new Album(this);setContentView(album);
+               }
+          -
+          -    /** Lays the clock out for a screen {@code height} pixels tall. */
+          -    private void size(int height) {
+          -        float u = height / SCREEN_UNITS;
+          -        face.setRimRadius(83.6f * u);
+          -        TextView time = findViewById(R.id.dreamTime);
+          -        TextView amPm = findViewById(R.id.dreamAmPm);
+          -        TextView date = findViewById(R.id.dreamDate);
+          -        time.setTextSize(TypedValue.COMPLEX_UNIT_PX, 44f * u);
+          -        amPm.setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f * u);
+          -        date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+          -
+          -        // The tops of the digits sit 34 units under the rim, below the room the dial keeps for its shadow.
+          -        LinearLayout.LayoutParams row = (LinearLayout.LayoutParams) findViewById(R.id.dreamTimeRow).getLayoutParams();
+          -        row.topMargin = Math.round(34f * u - face.shadowRoom() - capInset(time, "0"));
+          -        // AM/PM's capitals start where the digits do.
+          -        LinearLayout.LayoutParams ampm = (LinearLayout.LayoutParams) amPm.getLayoutParams();
+          -        ampm.leftMargin = Math.round(5f * u);
+          -        amPm.setTranslationY(capInset(time, "0") - capInset(amPm, "PM"));
+          -        // The date's capitals start 16.5 units under the digits' baseline.
+          -        LinearLayout.LayoutParams dateRow = (LinearLayout.LayoutParams) date.getLayoutParams();
+          -        dateRow.topMargin = Math.round(16.5f * u - time.getPaint().getFontMetrics().descent - capInset(date, "O"));
+          -        content.requestLayout();
+          +    @Override public void onDetachedFromWindow(){
+          +        if(album!=null)album.stop();
+          +        super.onDetachedFromWindow();
+               }
+          -
+          -    /** How far below the top of {@code view} the tops of {@code letters} are drawn. */
+               static float capInset(TextView view, String letters) {
+                   Paint paint = view.getPaint();
+                   Rect bounds = new Rect();
+          @@ -101,46 +21,4 @@ public class ClockDream extends DreamService {
+                   return bounds.top - paint.getFontMetrics().ascent;
+               }
+           
+          -    @Override
+          -    public void onDreamingStarted() {
+          -        super.onDreamingStarted();
+          -        content.setAlpha(0f);
+          -        content.post(() -> {
+          -            placeClock();
+          -            content.animate().alpha(1f).setDuration(1200).start();
+          -        });
+          -        face.start();
+          -        handler.postDelayed(tick, MOVE_MS);
+          -    }
+          -
+          -    @Override
+          -    public void onDreamingStopped() {
+          -        handler.removeCallbacks(tick);
+          -        face.stop();
+          -        super.onDreamingStopped();
+          -    }
+          -
+          -    @Override
+          -    public void onDetachedFromWindow() {
+          -        handler.removeCallbacks(tick);
+          -        super.onDetachedFromWindow();
+          -    }
+          -
+          -    private void moveClock() {
+          -        content.animate().alpha(0f).setDuration(900).withEndAction(() -> {
+          -            placeClock();
+          -            content.animate().alpha(1f).setDuration(1200).start();
+          -        }).start();
+          -    }
+          -
+          -    /** The middle of the screen, nudged up to 1.5 % either way. */
+          -    private void placeClock() {
+          -        View parent = (View) content.getParent();
+          -        float nudgeX = parent.getWidth() * 0.015f * (2f * random.nextFloat() - 1f);
+          -        float nudgeY = parent.getHeight() * 0.015f * (2f * random.nextFloat() - 1f);
+          -        float x = (parent.getWidth() - content.getWidth()) / 2f + nudgeX;
+          -        float y = (parent.getHeight() - content.getHeight()) / 2f + nudgeY;
+          -        content.setX(x);
+          -        content.setY(y);
+          -    }
+           }
+          diff --git a/launcher/app/src/main/java/com/gathin/tvhome/Config.java b/launcher/app/src/main/java/com/gathin/tvhome/Config.java
+          index c6e55a9..c604ce6 100644
+          --- a/launcher/app/src/main/java/com/gathin/tvhome/Config.java
+          +++ b/launcher/app/src/main/java/com/gathin/tvhome/Config.java
+          @@ -114,7 +114,7 @@ final class Config {
+                   String panelService = res.getString(R.string.source_panel_service).trim();
+                   String panelAction = res.getString(R.string.source_panel_action).trim();
+                   String inputAction = res.getString(R.string.input_action).trim();
+          -        int columns = res.getInteger(R.integer.columns);
+          +        int columns = 6;
+                   int rowsBelow = res.getInteger(R.integer.rows_below_dock);
+                   boolean shamsi = res.getBoolean(R.bool.shamsi_date);
+                   boolean moduleCards = res.getBoolean(R.bool.module_cards);
+          @@ -167,9 +167,8 @@ final class Config {
+                   int wallpaperSeconds = json != null ? integer(json, "wallpaper_seconds", 0, 5, 86400) : 0;
+                   long wallpaperIntervalMs = wallpaperSeconds > 0 ? wallpaperSeconds * 1000L : wallpaperMinutes * 60_000L;
+                   // On unless a theme says otherwise: a fresh install shows places with nothing to set up.
+          -        boolean places = wallpaperOn && (json == null || bool(json, "places", true));
+          -        int cacheCleanDays = json != null ? integer(json, "cache_clean_days", CacheCleaner.DEFAULT_DAYS, 0, 90)
+          -                : CacheCleaner.DEFAULT_DAYS;
+          +        boolean places = wallpaperOn && json != null && bool(json, "places", false);
+          +        int cacheCleanDays = json != null ? integer(json, "cache_clean_days", 0, 0, 90) : 0;
+           
+                   return new Config(dock, hidden, liveTv, liveTvAction, panelService, panelAction, inputAction,
+                           Math.max(1, columns), Math.max(0, rowsBelow), shamsi, moduleCards, reducedMotion,
+          @@ -178,7 +177,7 @@ final class Config {
+               }
+           
+               /** Reads and parses the overlay; any problem means "no overlay", never a crash on the home screen. */
+          -    private static JSONObject read(File file) {
+          +    static JSONObject read(File file) {
+                   if (file == null || !file.isFile()) return null;
+                   if (file.length() > 64 * 1024) {
+                       Log.w(TAG, "ignoring " + file + ": larger than 64 KB");
+          diff --git a/launcher/app/src/main/java/com/gathin/tvhome/HomeKeyService.java b/launcher/app/src/main/java/com/gathin/tvhome/HomeKeyService.java
+          index e00f10e..82ba7d6 100644
+          --- a/launcher/app/src/main/java/com/gathin/tvhome/HomeKeyService.java
+          +++ b/launcher/app/src/main/java/com/gathin/tvhome/HomeKeyService.java
+          @@ -1,62 +1,66 @@
+           package com.gathin.tvhome;
+           
+           import android.accessibilityservice.AccessibilityService;
+          -import android.content.Intent;
+          -import android.provider.Settings;
+          -import android.view.KeyEvent;
+          +import android.content.*;
+          +import android.os.*;
+          +import android.view.*;
+           import android.view.accessibility.AccessibilityEvent;
+          +import android.widget.*;
+           
+          -/**
+          - * Sends the remote's Home button to this launcher on remotes that emit KEYCODE_ALL_APPS for Home
+          - * (Xiaomi sticks and boxes). Android TV 9 routes that key only to the system-image launcher, so once
+          - * the stock launcher is disabled the button does nothing. Every other key passes through untouched.
+          - *
+          - * Enable over adb:
+          - *   settings put secure enabled_accessibility_services com.gathin.tvhome/.HomeKeyService
+          - *   settings put secure accessibility_enabled 1
+          - */
+          -public class HomeKeyService extends AccessibilityService {
+          -
+          -    /** Scancodes of remote buttons that should open Settings (config.xml, settings_key_scancodes). */
+          -    private int[] settingsScancodes = new int[0];
+          -
+          -    @Override
+          -    protected void onServiceConnected() {
+          -        super.onServiceConnected();
+          -        settingsScancodes = getResources().getIntArray(R.array.settings_key_scancodes);
+          +/** Optional remote shortcut. No window content, event history, logging or network access. */
+          +public final class HomeKeyService extends AccessibilityService {
+          +    private static java.lang.ref.WeakReference<HomeKeyService> active=new java.lang.ref.WeakReference<>(null);
+          +    private final Handler main=new Handler(Looper.getMainLooper());
+          +    private boolean down,held;
+          +    private Centre panel;
+          +    private FrameLayout window;
+          +    private final Runnable reveal=()->{
+          +        if(!down)return;
+          +        held=true;
+          +        try{
+          +            window=new FrameLayout(this);
+          +            LinearLayout bar=new LinearLayout(this);
+          +            FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,dp(50),Gravity.TOP|Gravity.RIGHT);
+          +            lp.topMargin=dp(28);lp.rightMargin=dp(46);window.addView(bar,lp);
+          +            panel=new Centre(this,window,bar,()->{
+          +                try{startActivity(new Intent(this,MainActivity.class).setAction("aquos.INPUTS")
+          +                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}catch(RuntimeException ignored){}
+          +            },this::dismiss);
+          +            WindowManager.LayoutParams params=new WindowManager.LayoutParams(-1,-1,
+          +                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+          +                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+          +                android.graphics.PixelFormat.TRANSLUCENT);
+          +            getSystemService(WindowManager.class).addView(window,params);
+          +            panel.show();
+          +            main.postDelayed(this::dismiss,30000);
+          +        }catch(RuntimeException failure){dismiss();performGlobalAction(GLOBAL_ACTION_HOME);}
+          +    };
+          +    int dp(int n){return Math.round(n*getResources().getDisplayMetrics().heightPixels/540f);}
+          +    static boolean powerMenu(){
+          +        HomeKeyService service=active.get();
+          +        return service!=null && service.performGlobalAction(GLOBAL_ACTION_POWER_DIALOG);
+               }
+          -
+          -    private boolean isSettingsKey(KeyEvent event) {
+          -        if (event.getKeyCode() == KeyEvent.KEYCODE_SETTINGS) return true;
+          -        for (int code : settingsScancodes) if (event.getScanCode() == code) return true;
+          -        return false;
+          +    private void dismiss(){
+          +        main.removeCallbacksAndMessages(null);
+          +        if(window!=null && window.isAttachedToWindow())getSystemService(WindowManager.class).removeViewImmediate(window);
+          +        window=null;panel=null;
+               }
+          -
+          -    @Override
+          -    protected boolean onKeyEvent(KeyEvent event) {
+          -        // The stock launcher handled the remote's Settings button; with it disabled the button does nothing.
+          -        if (isSettingsKey(event)) {
+          -            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+          -                startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+          -            }
+          -            return true;
+          -        }
+          -        if (event.getKeyCode() != KeyEvent.KEYCODE_ALL_APPS) return false;
+          -        if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+          -            Intent home = new Intent(Intent.ACTION_MAIN)
+          -                    .addCategory(Intent.CATEGORY_HOME)
+          -                    .setPackage(getPackageName())
+          -                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+          -            startActivity(home);
+          +    @Override protected void onServiceConnected(){active=new java.lang.ref.WeakReference<>(this);}
+          +    @Override protected boolean onKeyEvent(KeyEvent e){
+          +        int k=e.getKeyCode();
+          +        if(k!=KeyEvent.KEYCODE_HOME && k!=KeyEvent.KEYCODE_ALL_APPS)
+          +            return panel!=null && panel.key(e);
+          +        if(e.getAction()==KeyEvent.ACTION_DOWN && e.getRepeatCount()==0){
+          +            if(panel!=null){dismiss();held=true;down=false;return true;}
+          +            down=true;held=false;main.postDelayed(reveal,2000);
+          +        }else if(e.getAction()==KeyEvent.ACTION_UP){
+          +            main.removeCallbacks(reveal);
+          +            if(down&&!held&&!e.isCanceled())performGlobalAction(GLOBAL_ACTION_HOME);
+          +            down=false;
+                   }
+                   return true;
+               }
+          -
+          -    @Override
+          -    public void onAccessibilityEvent(AccessibilityEvent event) {
+          -    }
+          -
+          -    @Override
+          -    public void onInterrupt() {
+          -    }
+          +    @Override public void onInterrupt(){dismiss();down=false;}
+          +    @Override public void onDestroy(){active.clear();onInterrupt();super.onDestroy();}
+          +    @Override public void onAccessibilityEvent(AccessibilityEvent ignored){}
+           }
+          diff --git a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+          index 3cd391e..c7cddce 100644
+          --- a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+          +++ b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+          @@ -180,6 +180,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               private Config config;
+               /** Pictures of places are on (see PlaceWallpapers); they are dimmed behind the tiles. */
+               private boolean placesMode;
+          +    private Centre centre;
+          +    private View soft;
+          +    private org.json.JSONObject album;
+          +    private boolean softOn;
+          +    private void soften(boolean on) {
+          +        softOn = on;
+          +        if (soft == null) return;
+          +        soft.animate().cancel();
+          +        soft.animate().alpha(on ? 1f : 0f).setDuration(reducedMotion ? 0 : 280).start();
+          +    }
+               private volatile boolean placesRefreshRunning;
+               /** Refreshes the network pill when the connection changes: at boot Wi-Fi often connects after Home is shown. */
+               private final ConnectivityManager.NetworkCallback networkCallback = new ConnectivityManager.NetworkCallback() {
+          @@ -261,6 +271,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   else launch.edit().putLong("boot_at", bootAt).apply();
+                   root.setBackgroundColor(cfg.backgroundColor);
+                   config = cfg;
+          +        album = Album.load(this);
+                   wallpapers = cfg.wallpapers;
+                   wallpaperIntervalMs = cfg.wallpaperIntervalMs;
+                   placesMode = cfg.places;
+          @@ -290,7 +301,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                       if (heroBottom > 0) v.setY(heroBottom - v.getHeight());
+                   });
+                   btnWifi = findViewById(R.id.btnWifi);
+          -        if (!cfg.showNetworkPill) btnWifi.setVisibility(View.GONE);
+          +        btnWifi.setVisibility(View.GONE);
+          +        findViewById(R.id.leftBlock).setVisibility(View.INVISIBLE);
+                   shamsiDate = findViewById(R.id.shamsiDate);
+                   shamsi = cfg.shamsiDate;
+                   if (shamsi) {
+          @@ -420,13 +432,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+           
+                   btnInputs = findViewById(R.id.btnInputs);
+                   View btnSettings = findViewById(R.id.btnSettings);
+          -        btnInputs.setOnClickListener(v -> showInputs());
+          +        btnInputs.setVisibility(View.GONE);
+          +        centre = new Centre(this, root, (android.widget.LinearLayout)btnSettings,
+          +                this::showInputs, () -> focusTile(lastFocused % COLUMNS));
+          +        for (TextView tv : new TextView[]{heroName,heroWhere,heroDesc}) tv.setShadowLayer(5*density,0,density,0xcc000000);
+          +        heroWhere.setTextSize(12f);
+          +        heroDesc.setMaxLines(3);
+                   btnWifi.setOnClickListener(v -> openNetworkPill());
+                   btnWifi.setOnLongClickListener(v -> {
+                       open(systemIntent(Settings.ACTION_WIFI_SETTINGS));
+                       return true;
+                   });
+          -        btnSettings.setOnClickListener(v -> open(systemIntent(Settings.ACTION_SETTINGS)));
+          +        btnSettings.setOnClickListener(v -> centre.show());
+                   btnSettings.setOnLongClickListener(v -> {
+                       if (!moduleCards) return false;   // off: a long press does nothing, as before the feature
+                       showModuleCards();
+          @@ -455,6 +472,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   btnInputs.setOnKeyListener(pillKeys);
+                   btnWifi.setOnKeyListener(pillKeys);
+                   btnSettings.setOnKeyListener(pillKeys);
+          +        if("aquos.INPUTS".equals(getIntent().getAction())) root.post(this::showInputs);
+           
+                   // Hide the glass when focus leaves the tiles.
+                   getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener((oldF, newF) -> {
+          @@ -514,7 +532,20 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                       wallView = new android.widget.ImageView(this);
+                       wallView.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                       // Photos are bright: dim them so the clock, names and tiles stay readable.
+          +            if (!placesMode) wallView.setColorFilter(0xFFCECECE, android.graphics.PorterDuff.Mode.MULTIPLY);
+                       if (placesMode) wallView.setColorFilter(0xFF7A7A7A, android.graphics.PorterDuff.Mode.MULTIPLY);
+          +            soft = new View(this) {
+          +                final Backdrop.Fill fill = new Backdrop.Fill();
+          +                final android.graphics.RectF bounds = new android.graphics.RectF();
+          +                @Override protected void onDraw(android.graphics.Canvas canvas) {
+          +                    bounds.set(0,0,getWidth(),getHeight());
+          +                    fill.draw(canvas,this,bounds,0,1f);
+          +                    canvas.drawColor(0x62001019);
+          +                }
+          +            };
+          +            soft.setAlpha(softOn ? 1f : 0f);
+          +            Backdrop.watch(soft);
+          +            root.addView(soft,0,new FrameLayout.LayoutParams(-1,-1));
+                       root.addView(wallView, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                   }
+                   android.graphics.Bitmap old = wallBitmap;
+          @@ -612,7 +643,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+           
+               /** Clears the TV's app caches when due, once Home has sat idle on screen for a while. */
+               private final Runnable cacheClean = () -> {
+          -        if (hasWindowFocus() && config != null) CacheCleaner.maybeRun(this, config.cacheCleanDays);
+          +        if (hasWindowFocus() && config != null && config.cacheCleanDays > 0) CacheCleaner.maybeRun(this, config.cacheCleanDays);
+               };
+           
+               /** Whenever Home comes back: picks the rotation up where the interval left it. */
+          @@ -634,6 +665,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               @Override
+               protected void onNewIntent(Intent intent) {
+                   super.onNewIntent(intent);
+          +        if(intent!=null && "aquos.INPUTS".equals(intent.getAction())) root.post(this::showInputs);
+          +        if (centre!=null && centre.open) centre.close(true);
+                   if (intent == null || !intent.hasCategory(Intent.CATEGORY_HOME)) return;
+                   // Home pressed on Home goes back to the first app. Home pressed in another app comes back to
+                   // the app you left from: resetting then made the selection run from it to the first app.
+          @@ -757,6 +790,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               @Override
+               protected void onPause() {
+                   super.onPause();
+          +        if (centre!=null && centre.open) centre.close(false);
+                   unregisterReceiver(packageReceiver);
+                   handler.removeCallbacks(minuteTick);
+                   handler.removeCallbacks(wallTick);
+          @@ -798,7 +832,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+           
+               @Override
+               public void onBackPressed() {
+          -        // Home screen: Back goes nowhere.
+          +        if (centre != null && centre.open) centre.close(true);
+          +        else if (lastFocused >= COLUMNS || findViewById(R.id.btnSettings).hasFocus()) focusTile(lastFocused % COLUMNS);
+          +        else if (getIntent() == null || !getIntent().hasCategory(Intent.CATEGORY_HOME)) finish();
+               }
+           
+               // ---- glass highlight -------------------------------------------------------------------------
+          @@ -808,6 +844,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+           
+               @Override
+               public void onTileFocused(int position, View card) {
+          +        soften(position >= COLUMNS);
+                   lastFocused = position;
+                   lastFocusedKey = adapter.keyAt(position);
+                   // Tile rect in root coordinates, using layout positions (ignores the scale animation).
+          @@ -971,6 +1008,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+           
+               /** Sends the focus shape onto a pill: from a tile it glides up and narrows into the pill. */
+               private void moveTopHighlight(View pill) {
+          +        if (centre != null) { glider.hide(); return; }
+                   if (resuming) return;
+                   pill.getLocationInWindow(pillAt);
+                   glider.getLocationInWindow(rootAt);
+          @@ -1042,7 +1080,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                * changes, so the words and the picture never disagree.
+                */
+               private void setPlace(File picture) {
+          -        String[] about = placesMode ? PlaceWallpapers.describe(picture) : null;
+          +        String[] about = placesMode ? PlaceWallpapers.describe(picture) : Album.lookup(album,picture);
+                   String title = about != null ? titleCase(about[0]) : null;
+                   String overview = about != null ? about[1] : "";
+                   String country = about != null && about.length > 2 ? about[2] : "";
+          @@ -1373,6 +1411,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                       swallowRelease = -1;
+                       return true;
+                   }
+          +        if (centre != null && centre.open && centre.key(event)) return true;
+                   if (movingPos < 0) return super.dispatchKeyEvent(event);
+                   boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+                   switch (code) {
+          @@ -1410,7 +1449,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                       return position % COLUMNS == COLUMNS - 1 || position == count - 1;
+                   }
+                   if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+          -            if (position < COLUMNS) return false;          // dock row: let focus move to the top bar
+          +            if (position < COLUMNS) return findViewById(R.id.btnSettings).requestFocus();
+                       target = position - COLUMNS;
+                   } else {
+                       int lastRowStart = ((count - 1) / COLUMNS) * COLUMNS;
+          @@ -1557,7 +1596,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                           }
+                       }
+                   }
+          -        btnInputs.setVisibility(any ? View.VISIBLE : View.GONE);
+          +        btnInputs.setVisibility(View.GONE);
+               }
+           
+               /** The Live TV app's launch intent: its leanback entry point, or the configured action if it has none. */
+          @@ -1623,7 +1662,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                */
+               private void showInputs() {
+                   if (openMenu != null) return;
+          -        View anchor = btnInputs;
+          +        View anchor = findViewById(R.id.btnSettings);
+                   FrameLayout panel = (FrameLayout) getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
+                   LinearLayout rows = panel.findViewById(R.id.rows);
+                   Runnable close = () -> closeMenu(false);
+          diff --git a/launcher/app/src/main/java/com/gathin/tvhome/PhotoPreview.java b/launcher/app/src/main/java/com/gathin/tvhome/PhotoPreview.java
+          new file mode 100644
+          index 0000000..7106170
+          --- /dev/null
+          +++ b/launcher/app/src/main/java/com/gathin/tvhome/PhotoPreview.java
+          @@ -0,0 +1,12 @@
+          +package com.gathin.tvhome;
+          +
+          +public final class PhotoPreview extends android.app.Activity {
+          +    @Override protected void onCreate(android.os.Bundle state){
+          +        super.onCreate(state);setContentView(new Album(this));
+          +    }
+          +    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event){
+          +        if(event.getAction()==android.view.KeyEvent.ACTION_DOWN)finish();
+          +        return true;
+          +    }
+          +    @Override protected void onStop(){super.onStop();finish();}
+          +}
+          diff --git a/launcher/app/src/main/res/drawable/aq_audio.xml b/launcher/app/src/main/res/drawable/aq_audio.xml
+          new file mode 100644
+          index 0000000..66b84ba
+          --- /dev/null
+          +++ b/launcher/app/src/main/res/drawable/aq_audio.xml
+          @@ -0,0 +1 @@
+          +<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M2 9H6L12 4V20L6 15H2Z M16 8Q20 12 16 16 M19 5Q26 12 19 19"/></vector>
+          diff --git a/launcher/app/src/main/res/drawable/aq_moon.xml b/launcher/app/src/main/res/drawable/aq_moon.xml
+          new file mode 100644
+          index 0000000..876f5cb
+          --- /dev/null
+          +++ b/launcher/app/src/main/res/drawable/aq_moon.xml
+          @@ -0,0 +1 @@
+          +<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M10 3A9.5 9.5 0 1 0 21 14A9 9 0 0 1 10 3Z"/></vector>
+          diff --git a/launcher/app/src/main/res/drawable/aq_photo.xml b/launcher/app/src/main/res/drawable/aq_photo.xml
+          new file mode 100644
+          index 0000000..88bdd09
+          --- /dev/null
+          +++ b/launcher/app/src/main/res/drawable/aq_photo.xml
+          @@ -0,0 +1 @@
+          +<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M2 4H22V18H2Z M8 22H16 M6 12L9 15L13 10L18 15"/></vector>
+          diff --git a/launcher/app/src/main/res/drawable/aq_power.xml b/launcher/app/src/main/res/drawable/aq_power.xml
+          new file mode 100644
+          index 0000000..be822d8
+          --- /dev/null
+          +++ b/launcher/app/src/main/res/drawable/aq_power.xml
+          @@ -0,0 +1 @@
+          +<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12 2V12 M6 5A9 9 0 1 0 18 5"/></vector>
+          diff --git a/launcher/app/src/main/res/drawable/aq_timer.xml b/launcher/app/src/main/res/drawable/aq_timer.xml
+          new file mode 100644
+          index 0000000..cba6407
+          --- /dev/null
+          +++ b/launcher/app/src/main/res/drawable/aq_timer.xml
+          @@ -0,0 +1 @@
+          +<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12 M12 6V12L16 15"/></vector>
+          diff --git a/launcher/app/src/main/res/layout/activity_main.xml b/launcher/app/src/main/res/layout/activity_main.xml
+          index 75d357d..4db6d38 100644
+          --- a/launcher/app/src/main/res/layout/activity_main.xml
+          +++ b/launcher/app/src/main/res/layout/activity_main.xml
+          @@ -208,15 +208,11 @@
+                               android:drawableStart="@drawable/ic_wifi"
+                               android:nextFocusDown="@+id/grid" />
+           
+          -                <TextView
+          -                    android:id="@+id/btnSettings"
+          -                    style="@style/TopMenuButton"
+          -                    android:layout_width="42dp"
+          -                    android:paddingStart="10dp"
+          -                    android:paddingEnd="0dp"
+          -                    android:drawablePadding="0dp"
+          -                    android:contentDescription="@string/settings"
+          -                    android:drawableStart="@drawable/ic_settings"
+          +                <LinearLayout android:id="@+id/btnSettings"
+          +                    android:layout_width="wrap_content" android:layout_height="48dp"
+          +                    android:gravity="center_vertical" android:orientation="horizontal"
+          +                    android:focusable="true" android:clickable="true"
+          +                    android:contentDescription="Control Centre"
+                               android:nextFocusDown="@+id/grid" />
+                       </LinearLayout>
+                   </RelativeLayout>
+          diff --git a/launcher/app/src/main/res/values/strings.xml b/launcher/app/src/main/res/values/strings.xml
+          index ae4da1d..c575b97 100644
+          --- a/launcher/app/src/main/res/values/strings.xml
+          +++ b/launcher/app/src/main/res/values/strings.xml
+          @@ -44,4 +44,5 @@
+               <string name="card_state_new_label">New name</string>
+               <string name="tile_move">Move</string>
+               <string name="tile_app_info">App info</string>
+          +    <string name="aquos_key_description" translatable="false">Optional remote shortcut. Filters remote keys to show AQUOS controls after holding Home for two seconds. A tap returns to the system Home screen. Does not request window contents.</string>
+           </resources>
+          diff --git a/launcher/app/src/main/res/xml/home_key_service.xml b/launcher/app/src/main/res/xml/home_key_service.xml
+          index 2921be7..7f3d810 100644
+          --- a/launcher/app/src/main/res/xml/home_key_service.xml
+          +++ b/launcher/app/src/main/res/xml/home_key_service.xml
+          @@ -4,4 +4,4 @@
+               android:accessibilityFeedbackType="feedbackGeneric"
+               android:accessibilityFlags="flagRequestFilterKeyEvents"
+               android:canRequestFilterKeyEvents="true"
+          -    android:description="@string/home_key_description" />
+          +    android:description="@string/aquos_key_description" />
+          AQUOS_END
+      - name: Run tests and build
+        working-directory: launcher
+        run: bash gradlew testReleaseUnitTest assembleRelease --stacktrace
+      - name: Check APK and test package
+        run: |
+          set -eu
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          apk="launcher/app/build/outputs/apk/release/app-release.apk"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt" dump badging "$apk" > /tmp/apk-info
+          head -1 /tmp/apk-info
+          grep -Fq "package: name='com.gathin.tvhome.aquos'" /tmp/apk-info
+          cp "$apk" AQUOS-Home.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AQUOS-Home
+          path: AQUOS-Home.apk
+          if-no-files-found: error
