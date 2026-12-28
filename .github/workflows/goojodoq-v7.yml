@@ -1,0 +1,1803 @@
+name: GOOJODOQ Home v7
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Apply GOOJODOQ source changes to this run only
+        run: |
+          set -eu
+          git apply --whitespace=nowarn - <<'GLASS_END'
+          diff --git a/launcher/app/build.gradle b/launcher/app/build.gradle
+          index 4579341..23edcd5 100644
+          --- a/launcher/app/build.gradle
+          +++ b/launcher/app/build.gradle
+          @@ -7,7 +7,7 @@ android {
+               compileSdk 34
+ 
+               defaultConfig {
+          -        applicationId 'com.gathin.tvhome'
+          +        applicationId 'com.gathin.tvhome.goojodoq.v7'
+                   minSdk 26
+                   targetSdk 34
+                   versionCode 4
+          diff --git a/launcher/app/src/main/AndroidManifest.xml b/launcher/app/src/main/AndroidManifest.xml
+          index a17f810..433b586 100644
+          --- a/launcher/app/src/main/AndroidManifest.xml
+          +++ b/launcher/app/src/main/AndroidManifest.xml
+          @@ -10,12 +10,18 @@
+               <uses-permission android:name="android.permission.INTERNET" />
+               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+               <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+          +    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+          +    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+          +    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+          +    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+               <!-- Needed on Android 10 to read the Wi-Fi network name; granted over adb at install time. -->
+               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+ 
+               <!-- Android 11+ package visibility: lets the launcher list the TV apps it shows as tiles, and the
+                    apps that declare a module card (docs/specs/card.md). -->
+               <queries>
+          +        <package android:name="com.canznoe.czsettings" />
+          +        <package android:name="com.canzone.amllauncher" />
+                   <intent>
+                       <action android:name="android.intent.action.MAIN" />
+                       <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+          @@ -33,7 +39,7 @@
+               </queries>
+ 
+               <application
+          -        android:label="@string/app_name"
+          +        android:label="GOOJODOQ Home v7"
+                   android:icon="@mipmap/ic_launcher"
+                   android:banner="@drawable/banner"
+                   android:theme="@style/Theme.TvHome"
+          @@ -41,8 +47,9 @@
+                   android:localeConfig="@xml/locales_config">
+ 
+                   <activity
+          -            android:name=".MainActivity"
+          +            android:name="com.gathin.tvhome.MainActivity"
+                       android:exported="true"
+          +            android:directBootAware="true"
+                       android:launchMode="singleTask"
+                       android:stateNotNeeded="true"
+                       android:excludeFromRecents="true"
+          @@ -62,7 +69,7 @@
+                   </activity>
+ 
+                   <activity
+          -            android:name=".HomeSettingsActivity"
+          +            android:name="com.gathin.tvhome.HomeSettingsActivity"
+                       android:exported="false"
+                       android:taskAffinity=""
+                       android:excludeFromRecents="true"
+          @@ -70,7 +77,7 @@
+                   <!-- Home button for remotes that send KEYCODE_ALL_APPS (Xiaomi). Opt-in: HOME_KEY_SERVICE=1
+                        build-and-install.sh; see HomeKeyService. -->
+                   <service
+          -            android:name=".HomeKeyService"
+          +            android:name="com.gathin.tvhome.HomeKeyService"
+                       android:label="@string/home_key_name"
+                       android:exported="true"
+                       android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+          @@ -85,7 +92,7 @@
+                   <!-- Screensaver: pick it in Settings, or `settings put secure screensaver_components
+                        com.gathin.tvhome/.ClockDream` over adb. -->
+                   <service
+          -            android:name=".ClockDream"
+          +            android:name="com.gathin.tvhome.ClockDream"
+                       android:label="@string/dream_name"
+                       android:exported="true"
+                       android:permission="android.permission.BIND_DREAM_SERVICE">
+          @@ -97,9 +104,9 @@
+ 
+                   <!-- The remote's Input button (KEYCODE_TV) opens the input switcher; see InputKeyService. -->
+                   <service
+          -            android:name=".InputKeyService"
+          +            android:name="com.gathin.tvhome.InputKeyService"
+                       android:exported="false"
+          -            android:label="@string/app_name"
+          +            android:label="GOOJODOQ Home v7"
+                       android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                       <intent-filter>
+                           <action android:name="android.accessibilityservice.AccessibilityService" />
+          diff --git a/launcher/app/src/main/java/com/gathin/tvhome/AppAdapter.java b/launcher/app/src/main/java/com/gathin/tvhome/AppAdapter.java
+          index 58c41c3..b1ebcde 100644
+          --- a/launcher/app/src/main/java/com/gathin/tvhome/AppAdapter.java
+          +++ b/launcher/app/src/main/java/com/gathin/tvhome/AppAdapter.java
+          @@ -307,7 +307,7 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
+               public void onBindViewHolder(@NonNull Holder h, int position) {
+                   Entry e = items.get(position);
+                   h.name.setText(e.name);
+          -        h.name.setVisibility(position < dockSize ? View.INVISIBLE : View.VISIBLE);   // the dock has no labels
+          +        h.name.setVisibility(position < dockSize ? View.GONE : View.VISIBLE);   // the dock has no labels
+                   boolean focused = h.card.isFocused();   // a rebind after reload() can hit the focused tile
+                   h.name.setAlpha(focused ? 1f : 0f);
+                   h.card.setScaleX(focused ? FOCUS_SCALE : 1f);
+          @@ -337,7 +337,7 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
+               @Override
+               public void onBindViewHolder(@NonNull Holder h, int position, @NonNull List<Object> payloads) {
+                   if (payloads.size() == 1 && payloads.get(0) == DOCK_CHANGED) {
+          -            h.name.setVisibility(position < dockSize ? View.INVISIBLE : View.VISIBLE);
+          +            h.name.setVisibility(position < dockSize ? View.GONE : View.VISIBLE);
+                       return;
+                   }
+                   onBindViewHolder(h, position);
+          @@ -538,13 +538,13 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
+                               name.animate().alpha(focused ? 1f : 0f).setDuration(100).start();
+                           } else {
+                               view.animate().scaleX(s).scaleY(s)
+          -                            .setDuration(focused ? 260 : 180)
+          +                            .setDuration(focused ? 155 : 110)
+                                       .setInterpolator(focused ? ZOOM_IN : ZOOM_OUT)
+                                       .withLayer()
+                                       .start();
+                               name.animate().alpha(focused ? 1f : 0f)
+                                       .translationY(focused ? density * 4f : -density * 6f)
+          -                            .setDuration(220).start();
+          +                            .setDuration(130).start();
+                           }
+                           int pos = getBindingAdapterPosition();
+                           if (focused && listener != null && pos != RecyclerView.NO_POSITION) {
+          diff --git a/launcher/app/src/main/java/com/gathin/tvhome/Config.java b/launcher/app/src/main/java/com/gathin/tvhome/Config.java
+          index c6e55a9..3632669 100644
+          --- a/launcher/app/src/main/java/com/gathin/tvhome/Config.java
+          +++ b/launcher/app/src/main/java/com/gathin/tvhome/Config.java
+          @@ -138,7 +138,7 @@ final class Config {
+                       panelService = string(json, "source_panel_service", panelService);
+                       panelAction = string(json, "source_panel_action", panelAction);
+                       inputAction = string(json, "input_action", inputAction);
+          -            columns = integer(json, "columns", columns, 1, 8);
+          +            columns = 5;
+                       rowsBelow = integer(json, "rows_below_dock", rowsBelow, 0, 3);
+                       shamsi = bool(json, "shamsi_date", shamsi);
+                       moduleCards = bool(json, "module_cards", moduleCards);
+          @@ -167,9 +167,9 @@ final class Config {
+                   int wallpaperSeconds = json != null ? integer(json, "wallpaper_seconds", 0, 5, 86400) : 0;
+                   long wallpaperIntervalMs = wallpaperSeconds > 0 ? wallpaperSeconds * 1000L : wallpaperMinutes * 60_000L;
+                   // On unless a theme says otherwise: a fresh install shows places with nothing to set up.
+          -        boolean places = wallpaperOn && (json == null || bool(json, "places", true));
+          -        int cacheCleanDays = json != null ? integer(json, "cache_clean_days", CacheCleaner.DEFAULT_DAYS, 0, 90)
+          -                : CacheCleaner.DEFAULT_DAYS;
+          +        boolean places = wallpaperOn && (json != null && bool(json, "places", false));
+          +        int cacheCleanDays = json != null ? integer(json, "cache_clean_days", 0, 0, 90)
+          +                : 0;
+ 
+                   return new Config(dock, hidden, liveTv, liveTvAction, panelService, panelAction, inputAction,
+                           Math.max(1, columns), Math.max(0, rowsBelow), shamsi, moduleCards, reducedMotion,
+          diff --git a/launcher/app/src/main/java/com/gathin/tvhome/DockDecoration.java b/launcher/app/src/main/java/com/gathin/tvhome/DockDecoration.java
+          index 81bf3fa..8ccf849 100644
+          --- a/launcher/app/src/main/java/com/gathin/tvhome/DockDecoration.java
+          +++ b/launcher/app/src/main/java/com/gathin/tvhome/DockDecoration.java
+          @@ -46,7 +46,7 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
+                   int pos = parent.getChildAdapterPosition(view);
+                   if (pos >= 0 && pos < dockSize) {
+                       outRect.top = (int) (6 * density);
+          -            outRect.bottom = (int) (12 * density);
+          +            outRect.bottom = (int) (9 * density);
+                   }
+               }
+ 
+          diff --git a/launcher/app/src/main/java/com/gathin/tvhome/GlassDrawable.java b/launcher/app/src/main/java/com/gathin/tvhome/GlassDrawable.java
+          index 0751bb8..43699bb 100644
+          --- a/launcher/app/src/main/java/com/gathin/tvhome/GlassDrawable.java
+          +++ b/launcher/app/src/main/java/com/gathin/tvhome/GlassDrawable.java
+          @@ -69,7 +69,10 @@ final class GlassDrawable extends Drawable {
+                   float glass = (1f - covered) * fade;
+                   if (glass > 0f) {
+                       fill.draw(canvas, owner, rect, radius, glass);
+          -            veil.setAlpha(Math.round(VEIL_ALPHA * glass));
+          +            boolean off = (owner.getId() == R.id.btnWifi || owner.getId() == R.id.btnBluetooth)
+          +                    && owner.getAlpha() < .8f;
+          +            veil.setColor(off ? 0xFF54585F : 0xFFFFFFFF);
+          +            veil.setAlpha(Math.round((off ? 165 : VEIL_ALPHA) * glass));
+                       canvas.drawRoundRect(rect, radius, radius, veil);
+                       if (paintsShape && highlight != null && highlight.isShowing()) {
+                           owner.getLocationInWindow(at);
+          diff --git a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+          index 3cd391e..88ae371 100644
+          --- a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+          +++ b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+          @@ -75,7 +75,21 @@ import java.util.Set;
+           public class MainActivity extends Activity implements AppAdapter.TileListener {
+ 
+               /** Tiles per row and dock slots (res/values/config.xml, columns). Set in onCreate. */
+          -    static int COLUMNS = 4;
+          +    // No credential-protected config, photos or app data until Android unlocks.
+          +    private boolean waitingForUnlock;
+          +    private final Runnable checkUnlock = new Runnable() {
+          +        @Override public void run() {
+          +            if (isFinishing() || isDestroyed()) return;
+          +            if (getSystemService(android.os.UserManager.class).isUserUnlocked()) {
+          +                recreate();
+          +            } else {
+          +                handler.postDelayed(this, 1000L);
+          +            }
+          +        }
+          +    };
+          +
+          +
+          +    static int COLUMNS = 5;
+               private static final long MINUTE_MS = 60_000L;
+               private String liveTvPkg;
+               private String liveTvAction;
+          @@ -87,7 +101,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               private RecyclerView grid;
+               private FrameLayout root;
+               private GlassView glass;
+          -    private View ambient;
+               /** The focus: one dark shape gliding between tiles and pills (see Glider). */
+               private Glider glider;
+               /** Whether the glider is on the top menu, so a move down travels dark. */
+          @@ -96,39 +109,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               /** The top-right buttons and the two rectangles used to line them up with the dock. */
+               private View topRow, topSettings;
+               private final Rect alignCard = new Rect(), alignButton = new Rect();
+          -    /** How much of the space between the side paddings the top shelf may use. */
+          -    private static final float HERO_WIDTH_SHARE = 0.40f;
+          -    /** The name is one line, and may run wider than the description, up to this share. */
+          -    private static final float HERO_NAME_WIDTH_SHARE = 0.60f;
+          -    private static final float HERO_TITLE_MAX_SP = 40f;
+          -    /** The breathing room between the shelf's last line and the top of the app container. */
+          -    private static final float HERO_GAP_DP = 67f;
+          -    private static final float HERO_TITLE_MIN_SP = 26f;
+          -    /** The shelf's width in pixels, worked out once from the screen. */
+          -    private int heroMaxWidth, heroNameMaxWidth;
+          -    private View heroShelf;
+          -    private TextView heroName;
+          -    private TextView heroDesc;
+          -    private TextView heroWhere;
+          -    /** The place on screen and a few lines about it; null for the user's own wallpapers. */
+          -    private String placeName;
+          -    private String placeText = "", placeCountry = "";
+          -    private int ambientColor = -1;
+          -    private boolean heroShown;
+          -    /** The glow behind the tiles. It follows every app, while the shelf only names dock apps. */
+          -    private boolean ambientShown;
+          -
+          -    /** The colour the glass is blending from, how far along it is, and the blend itself. */
+          -    private int glowFrom;
+          -    private float glowMix = 1f;
+          -    private android.animation.ValueAnimator glowBlend;
+          -    private Bitmap ambientShape;
+          -    /** Where the shelf's bottom edge belongs; its top follows once the lines have been measured. */
+          -    private float heroBottom;
+          -    private View btnInputs;
+          +    private TextView btnBluetooth;
+               private TextView btnWifi;
+          -    private TextView shamsiDate;
+          -    private boolean shamsi;
+               private String vpnApp;
+               private SpringAnimation springX, springY;
+               private float glassTargetX, glassTargetY;
+          @@ -193,18 +175,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                       handler.post(MainActivity.this::updateWifiLabel);
+                   }
+               };
+          -    /** Shows the Inputs pill once the TV registers an input: at boot HDMI inputs can appear after Home is shown. */
+          -    private final TvInputManager.TvInputCallback inputCallback = new TvInputManager.TvInputCallback() {
+          -        @Override
+          -        public void onInputAdded(String inputId) {
+          -            updateInputsButton();
+          -        }
+          -
+          -        @Override
+          -        public void onInputRemoved(String inputId) {
+          -            updateInputsButton();
+          -        }
+          -    };
+               /** Listens for any VPN coming up or going down, even one this app's traffic is excluded from. */
+               private final ConnectivityManager.NetworkCallback vpnCallback = new ConnectivityManager.NetworkCallback() {
+                   @Override
+          @@ -230,7 +200,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               private final Runnable minuteTick = new Runnable() {
+                   @Override
+                   public void run() {
+          -            updateShamsiDate();
+                       updateWifiLabel();
+                       refreshPlacesIfDue();
+                       handler.postDelayed(this, MINUTE_MS);
+          @@ -240,6 +209,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               @Override
+               protected void onCreate(Bundle savedInstanceState) {
+                   super.onCreate(savedInstanceState);
+          +        waitingForUnlock = !getSystemService(android.os.UserManager.class).isUserUnlocked();
+          +        if (waitingForUnlock) {
+          +            android.widget.TextView splash = new android.widget.TextView(this);
+          +            splash.setBackgroundColor(0xff101621);
+          +            splash.setTextColor(0xffe4ecf7);
+          +            splash.setGravity(android.view.Gravity.CENTER);
+          +            splash.setText("Starting GOOJODOQ Home…");
+          +            setContentView(splash);
+          +            return;
+          +        }
+          +        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                   setContentView(R.layout.activity_main);
+                   density = getResources().getDisplayMetrics().density;
+                   // config.xml, overlaid by config.json from a pushed theme (see Config and tools/theme.sh).
+          @@ -270,55 +250,29 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   if (!wallpapers.isEmpty()) showNextWallpaper(false);
+                   else if (cfg.wallpaper != null && !placesMode) setWallpaper(decodeWallpaper(cfg.wallpaper), false);
+                   glass = findViewById(R.id.glass);
+          -        ambient = findViewById(R.id.ambient);
+                   Backdrop.setWorker(wallDecoder, handler);
+          -        heroShelf = findViewById(R.id.heroShelf);
+          -        heroName = findViewById(R.id.heroName);
+          -        heroDesc = findViewById(R.id.heroDesc);
+          -        heroWhere = findViewById(R.id.heroWhere);
+          -        // A share of the space between the side paddings, so the description wraps into a column
+          -        // rather than running the width of the screen. The name is one line, allowed a wider share.
+          -        int usable = getResources().getDisplayMetrics().widthPixels - (int) ((55 + 56) * density);
+          -        heroMaxWidth = Math.round(usable * HERO_WIDTH_SHARE);
+          -        heroNameMaxWidth = Math.round(usable * HERO_NAME_WIDTH_SHARE);
+          -        heroName.setMaxWidth(heroNameMaxWidth);
+          -        heroDesc.setMaxWidth(heroMaxWidth);
+          -        // The shelf grows and shrinks with the name and the description, so it hangs from its
+          -        // bottom edge: every time it is measured, its top is worked out again. Positioning it by
+          -        // the height it happened to have beforehand is what let a tall block run into the dock.
+          -        heroShelf.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
+          -            if (heroBottom > 0) v.setY(heroBottom - v.getHeight());
+          -        });
+                   btnWifi = findViewById(R.id.btnWifi);
+          -        if (!cfg.showNetworkPill) btnWifi.setVisibility(View.GONE);
+          -        shamsiDate = findViewById(R.id.shamsiDate);
+          -        shamsi = cfg.shamsiDate;
+          -        if (shamsi) {
+          -            shamsiDate.setVisibility(View.VISIBLE);
+          -            TextView date = findViewById(R.id.date);
+          -            date.setTextSize(11f);
+          -            date.setPadding(0, (int) (4 * density), 0, 0);
+          -        }
+          -        // Beside the clock, the date sits on the digits' baseline, and AM/PM rests halfway between
+          -        // the top of the digits and the top of the date, its letters' foot on that line.
+          -        TextView clock = findViewById(R.id.clock), amPm = findViewById(R.id.ampm), dateLine = findViewById(R.id.date);
+          -        View dateBlock = findViewById(R.id.dateBlock);
+          -        dateBlock.setTranslationY(dateLine.getPaint().getFontMetrics().descent - clock.getPaint().getFontMetrics().descent);
+          -        // Placed once the whole column is laid out, AM/PM and the date both.
+          -        ((View) dateBlock.getParent()).addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+          -            android.graphics.Rect cap = new android.graphics.Rect();
+          -            dateLine.getPaint().getTextBounds("O", 0, 1, cap);
+          -            float capsAtTop = ClockDream.capInset(clock, "0") - ClockDream.capInset(amPm, "AM");
+          -            float foot = amPm.getTop() + capsAtTop + amPm.getBaseline();
+          -            float dateTop = dateBlock.getTop() + dateBlock.getTranslationY() + dateLine.getTop() + dateLine.getBaseline() + cap.top;
+          -            amPm.setTranslationY(Math.round(capsAtTop + (foot + dateTop) / 2f - foot));
+          -        });
+                   vpnApp = cfg.vpnApp;
+                   moduleCards = cfg.moduleCards;
+                   hiddenApps = new HashSet<>(cfg.hiddenApps);
+ 
+                   grid = findViewById(R.id.grid);
+                   grid.setLayoutManager(new GridLayoutManager(this, COLUMNS) {
+          +            @Override
+          +            public boolean onRequestChildFocus(RecyclerView parent, RecyclerView.State state,
+          +                                               View child, View focused) {
+          +                // The dock spacer is not the visible top of the screen.
+          +                return true;
+          +            }
+          +
+          +            @Override
+          +            protected void calculateExtraLayoutSpace(RecyclerView.State state, int[] extra) {
+          +                super.calculateExtraLayoutSpace(state, extra);
+          +                int ahead = rowStep + Math.round(8 * density);
+          +                extra[0] = Math.max(extra[0], ahead);
+          +                extra[1] = Math.max(extra[1], ahead);
+          +            }
+          +
+                       @Override
+                       public void onLayoutChildren(RecyclerView.Recycler recycler, RecyclerView.State state) {
+                           // The dock's line is set before any row is placed. Set afterwards, the grid kept its
+          @@ -330,6 +284,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   });
+                   grid.setHasFixedSize(true);
+                   grid.setItemAnimator(null);
+          +        grid.setItemViewCacheSize(COLUMNS);
+                   DockDecoration tray = new DockDecoration(COLUMNS, density);
+                   grid.addItemDecoration(tray);
+                   // The top-right buttons line up with the dock, which is only known once the tiles are laid out.
+          @@ -346,9 +301,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   }
+                   // The grid only shows the shape on the tray.
+                   glider.addCompanion(grid, tray.area);
+          -        for (int id : new int[]{R.id.btnInputs, R.id.btnWifi, R.id.btnSettings}) {
+          +        for (int id : new int[]{R.id.btnBluetooth, R.id.btnWifi, R.id.btnSettings}) {
+                       View pill = findViewById(id);
+          -            pill.setBackground(new GlassDrawable(pill, 21 * density, density, glider));
+          +            pill.setBackground(new GlassDrawable(pill, 17.85f * density, density, glider));
+          +            pill.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+          +                if (v.hasFocus() && openMenu == null && (l != ol || r != or)) moveTopHighlight(v);
+          +            });
+                       glider.addCompanion(pill);
+                       Backdrop.watch(pill);
+                       pill.setOnFocusChangeListener((v, has) -> {
+          @@ -373,19 +331,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   rowsBelowDockSetting = cfg.rowsBelowDock;
+                   grid.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                       parkDock();
+          -            updateTopFade();
+                   });
+ 
+          -        // Rows feather out under the top bar instead of being cut off. The fade needs an offscreen
+          -        // layer and draws the grid twice, on every frame of every animation, so it is on only while a
+          -        // row is actually in the band: it switches on in the same frame a row scrolls into it.
+          -        gridWrap = findViewById(R.id.gridWrap);
+          -
+                   // Keep the glass glued to its tile while the grid scrolls.
+                   grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                       @Override
+                       public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+          -                updateTopFade();
+                           if (!glassShown) return;
+                           glassTargetY -= dy;
+                           glassScrollShift -= dy;
+          @@ -418,15 +369,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                       }
+                   }
+ 
+          -        btnInputs = findViewById(R.id.btnInputs);
+          +        btnBluetooth = findViewById(R.id.btnBluetooth);
+                   View btnSettings = findViewById(R.id.btnSettings);
+          -        btnInputs.setOnClickListener(v -> showInputs());
+          -        btnWifi.setOnClickListener(v -> openNetworkPill());
+          +        btnBluetooth.setOnClickListener(v -> projector("bluetooth"));
+          +        btnWifi.setOnClickListener(v -> projector("wifi"));
+                   btnWifi.setOnLongClickListener(v -> {
+                       open(systemIntent(Settings.ACTION_WIFI_SETTINGS));
+                       return true;
+                   });
+          -        btnSettings.setOnClickListener(v -> open(systemIntent(Settings.ACTION_SETTINGS)));
+          +        btnSettings.setOnClickListener(v -> showSettingsMenu());
+                   btnSettings.setOnLongClickListener(v -> {
+                       if (!moduleCards) return false;   // off: a long press does nothing, as before the feature
+                       showModuleCards();
+          @@ -444,15 +395,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                           return true;
+                       }
+                       if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+          -                // The left end is Inputs, or Wi-Fi on a box without inputs, or Settings when both are gone.
+          -                return v.getId() == R.id.btnInputs
+          -                        || (v.getId() == R.id.btnWifi && btnInputs.getVisibility() != View.VISIBLE)
+          -                        || (v.getId() == R.id.btnSettings && btnInputs.getVisibility() != View.VISIBLE
+          -                            && btnWifi.getVisibility() != View.VISIBLE);
+          +                return v == btnWifi;
+                       }
+                       return keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && v.getId() == R.id.btnSettings;
+                   };
+          -        btnInputs.setOnKeyListener(pillKeys);
+          +        btnBluetooth.setOnKeyListener(pillKeys);
+                   btnWifi.setOnKeyListener(pillKeys);
+                   btnSettings.setOnKeyListener(pillKeys);
+ 
+          @@ -469,8 +416,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   packageFilter.addDataScheme("package");
+ 
+                   ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+          -        TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
+          -        if (tim != null) tim.registerCallback(inputCallback, handler);
+                   if (cm != null) {
+                       cm.registerDefaultNetworkCallback(networkCallback);
+                       cm.registerNetworkCallback(new NetworkRequest.Builder()
+          @@ -560,10 +505,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   prefs.edit().putInt("index", next).apply();
+                   wallShownAt = android.os.SystemClock.elapsedRealtime();
+                   final File file = wallpapers.get(next);
+          -        // On a cold start, name the place straight away: waiting for the decode showed the app's name
+          -        // at full size and shrank it a moment later. After that the name changes with the picture,
+          -        // or it would name the next place over the last one's picture while that one decodes.
+          -        if (placeName == null) setPlace(file);
+                   final boolean firstPicture = wallBitmap == null;
+                   wallDecoder.execute(() -> {
+                       android.graphics.Bitmap bmp = decodeWallpaper(file);
+          @@ -576,7 +517,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                       handler.post(() -> {
+                           if (isDestroyed()) return;
+                           setWallpaper(bmp, fade, blur);
+          -                setPlace(file);
+                       });
+                   });
+               }
+          @@ -634,11 +574,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               @Override
+               protected void onNewIntent(Intent intent) {
+                   super.onNewIntent(intent);
+          +        if (waitingForUnlock) return;
+                   if (intent == null || !intent.hasCategory(Intent.CATEGORY_HOME)) return;
+                   // Home pressed on Home goes back to the first app. Home pressed in another app comes back to
+                   // the app you left from: resetting then made the selection run from it to the first app.
+                   if (hiddenSinceResume) return;
+          -        grid.scrollToPosition(0);
+          +        grid.removeOnScrollListener(focusWhenSettled);
+          +        grid.stopScroll();
+          +        ((GridLayoutManager) grid.getLayoutManager()).scrollToPositionWithOffset(0, 0);
+                   lastFocused = 0;
+                   lastFocusedKey = adapter.getItemCount() > 0 ? adapter.keyAt(0) : null;
+               }
+          @@ -659,6 +602,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               @Override
+               protected void onResume() {
+                   super.onResume();
+          +        if (waitingForUnlock) { handler.post(checkUnlock); return; }
+                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                       registerReceiver(packageReceiver, packageFilter, Context.RECEIVER_NOT_EXPORTED);
+                   } else {
+          @@ -668,9 +612,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   promptsPaused = false;
+                   resuming = true;
+                   reloadApps(true);
+          -        updateShamsiDate();
+                   updateWifiLabel();
+          -        updateInputsButton();
+          +        startRadios();
+                   startWallpaperRotation();
+                   handler.postDelayed(minuteTick, MINUTE_MS);
+                   handler.removeCallbacks(cacheClean);
+          @@ -691,11 +634,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   if (restoreFocus && rebuilt) {
+                       glassShown = false;
+                       glider.hideNow();
+          -            heroShown = false;
+          -            heroShelf.setAlpha(0f);
+          -            ambientShown = false;
+          -            ambient.setAlpha(0f);
+          -            syncGlassGlow();
+                   }
+                   android.util.Log.i("TvHome.Perf", "tiles " + (rebuilt ? "rebuilt" : "unchanged") + " in "
+                           + (android.os.SystemClock.uptimeMillis() - started) + " ms");
+          @@ -712,7 +650,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                       int pos = adapter.positionOf(returnKey);
+                       lastFocused = Math.max(0, Math.min(pos >= 0 ? pos : returnSlot, adapter.getItemCount() - 1));
+                       lastFocusedKey = adapter.keyAt(lastFocused);
+          -            if (pos < 0) hideHero();
+                       // A newly installed app may have brought a card with it.
+                       tilesReady = true;
+                       showCardPrompt();
+          @@ -757,6 +694,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               @Override
+               protected void onPause() {
+                   super.onPause();
+          +        if (waitingForUnlock) { handler.removeCallbacks(checkUnlock); return; }
+          +        grid.removeOnScrollListener(focusWhenSettled);
+          +        stopRadios();
+                   unregisterReceiver(packageReceiver);
+                   handler.removeCallbacks(minuteTick);
+                   handler.removeCallbacks(wallTick);
+          @@ -770,6 +710,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               @Override
+               public void onWindowFocusChanged(boolean hasFocus) {
+                   super.onWindowFocusChanged(hasFocus);
+          +        if (waitingForUnlock) return;
+                   if (hasFocus) showCardPrompt();
+               }
+ 
+          @@ -787,9 +728,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               protected void onDestroy() {
+                   super.onDestroy();
+                   wallDecoder.shutdownNow();
+          +        if (waitingForUnlock) { handler.removeCallbacks(checkUnlock); return; }
+                   ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+          -        TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
+          -        if (tim != null) tim.unregisterCallback(inputCallback);
+                   if (cm != null) {
+                       cm.unregisterNetworkCallback(networkCallback);
+                       cm.unregisterNetworkCallback(vpnCallback);
+          @@ -798,13 +738,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+ 
+               @Override
+               public void onBackPressed() {
+          -        // Home screen: Back goes nowhere.
+          +        if (waitingForUnlock) return;
+          +        if (openMenu != null) { closeMenu(false); return; }
+          +        View now = getCurrentFocus();
+          +        if (lastFocused >= COLUMNS || (now != null && isTopPill(now))) focusTile(lastFocused % COLUMNS);
+          +        if (grid.findViewHolderForAdapterPosition(0) != null) returnDockToRest();
+               }
+ 
+               // ---- glass highlight -------------------------------------------------------------------------
+ 
+               /** Reused by every focus move. */
+          -    private final Rect tileRect = new Rect(), showRect = new Rect();
+          +    private final Rect tileRect = new Rect();
+ 
+               @Override
+               public void onTileFocused(int position, View card) {
+          @@ -847,81 +791,46 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   }
+                   gliderOnPill = false;
+                   glassShown = true;
+          -        View item = (View) card.getParent();
+          -        if (position < COLUMNS) {
+          -            // Dock: park it at the bottom of the screen and show the top shelf for this app.
+          -            int decoratedTop = item.getTop() - (int) (6 * density);
+          -            int dy = decoratedTop - grid.getPaddingTop();
+          -            // A 1px mismatch used to start a scroll on every dock move. Only scroll when the row is
+          -            // actually off; reduced motion does it in one jump so it does not fight the highlight.
+          -            boolean scroll = Math.abs(dy) > (int) (8 * density);
+          -            if (scroll) {
+          -                if (reducedMotion) grid.scrollBy(0, dy);
+          -                else grid.smoothScrollBy(0, dy);
+          -            }
+          -            showHero(position, scroll ? r.top - dy : r.top);
+          -        } else {
+          -            // Below the dock there is no shelf, but the glow still takes this app's colour, so every
+          -            // tile lights the room the same way the dock does.
+          -            hideShelf();
+          -            showAmbient(adapter.ambientColorAt(position));
+          -            // Scroll just enough so the whole glass (not only the tile) is visible.
+          -            showRect.set(0, -(int) pad * 2, item.getWidth(), item.getHeight() + (int) pad);
+          -            grid.requestChildRectangleOnScreen(item, showRect, reducedMotion);
+          -        }
+          +        keepRowVisible(position, (View) card.getParent());
+               }
+ 
+          -    // ---- top shelf -------------------------------------------------------------------------------
+          -
+          -    private void showHero(int position, float dockTopInRoot) {
+          -        // The place the picture is of, when there is one; the app's own name is the fallback for
+          -        // the user's own wallpapers, which carry no title.
+          -        final String label = placeName != null ? placeName : adapter.labelAt(position);
+          -        final String desc = placeName != null ? placeText : "";
+          -        final String where = placeName != null ? placeCountry : "";
+          -        int color = adapter.ambientColorAt(position);
+          -        heroBottom = dockTopInRoot - HERO_GAP_DP * density;
+          -        float y = heroBottom - heroShelf.getHeight();
+          -        boolean changed = !label.contentEquals(heroName.getText());
+          -
+          -        if (reducedMotion) {
+          -            // Snap the shelf instead of sliding and fading it: each of those frames repaints the
+          -            // full-screen panel, and this switch exists for the GPUs that cannot afford it.
+          -            heroShelf.animate().cancel();
+          -            setHeroText(label, where, desc);
+          -            heroShelf.setY(y);
+          -            heroShelf.setTranslationX(0f);
+          -            heroShelf.setAlpha(1f);
+          -            showAmbient(color);
+          -            heroShown = true;
+          +    private int rowStep;
+          +    private final android.view.animation.Interpolator rowEase =
+          +            new android.view.animation.DecelerateInterpolator(1.15f);
+          +
+          +    // A fully visible row only changes the selection. At an edge, reveal the next row.
+          +    private void keepRowVisible(int position, View item) {
+          +        if (grid.isComputingLayout()) {
+          +            grid.post(() -> {
+          +                if (lastFocused == position && item.getParent() == grid &&
+          +                        grid.getChildAdapterPosition(item) == position && item.hasFocus()) {
+          +                    keepRowVisible(position, item);
+          +                }
+          +            });
+                       return;
+                   }
+          +        int top = item.getTop() - Math.round(8 * density);
+          +        int bottom = item.getBottom() + Math.round(8 * density);
+          +        int dy = top < 0 ? top : Math.max(0, bottom - grid.getHeight());
+          +        if (grid.getScrollState() != RecyclerView.SCROLL_STATE_IDLE) grid.stopScroll();
+          +        if (Math.abs(dy) < 2) return;
+          +        if (reducedMotion) grid.scrollBy(0, dy);
+          +        else grid.smoothScrollBy(0, dy, rowEase, 155);
+          +    }
+ 
+          -        if (!heroShown) {
+          -            setHeroText(label, where, desc);
+          -            heroShelf.setY(y);
+          -            heroShelf.setTranslationX(0f);
+          -            // Coming back to Home, the words are simply there with the picture: faded in after the
+          -            // first frame, they arrived a beat behind everything else.
+          -            heroShelf.animate().cancel();
+          -            if (firstFrameHeld || resuming) heroShelf.setAlpha(1f);
+          -            else heroShelf.animate().alpha(1f).setDuration(260).start();
+          -            showAmbient(color);
+          -            heroShown = true;
+          -        } else if (changed) {
+          -            heroShelf.animate().alpha(0f).translationX(-12 * density).setDuration(120).withEndAction(() -> {
+          -                setHeroText(label, where, desc);
+          -                heroShelf.setY(y);
+          -                heroShelf.setTranslationX(12 * density);
+          -                heroShelf.animate().alpha(1f).translationX(0f).setDuration(200).start();
+          -            }).start();
+          -            showAmbient(color);
+          -        } else {
+          -            // Same words, different app: every dock app shares the place's name, so the colour has
+          -            // to follow focus on its own rather than ride along with a change of text.
+          -            heroShelf.setY(y);
+          -            showAmbient(color);
+          +    // Only an explicit exit from browsing re-parks the dock at the bottom.
+          +    private void returnDockToRest() {
+          +        grid.removeOnScrollListener(focusWhenSettled);
+          +        grid.stopScroll();
+          +        RecyclerView.ViewHolder first = grid.findViewHolderForAdapterPosition(0);
+          +        if (first == null) {
+          +            ((GridLayoutManager) grid.getLayoutManager()).scrollToPositionWithOffset(0, 0);
+          +            return;
+                   }
+          +        int dy = first.itemView.getTop() - (int)(6 * density) - grid.getPaddingTop();
+          +        if (Math.abs(dy) < 2) return;
+          +        if (reducedMotion) grid.scrollBy(0, dy);
+          +        else grid.smoothScrollBy(0, dy, rowEase, 195);
+               }
+ 
+               /**
+          @@ -957,8 +866,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                */
+               private void setUpGlider() {
+                   glider = new Glider(this, reducedMotion);
+          -        // Behind the shelf's text, the pills and the tiles, so it never draws over any of them.
+          -        root.addView(glider, root.indexOfChild(heroShelf), new FrameLayout.LayoutParams(
+          +        // Keep the focus shape behind the controls and above the wallpaper.
+          +        root.addView(glider, (wallView == null ? 0 : 1), new FrameLayout.LayoutParams(
+                           ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                   // The glider replaces the glass selection outright.
+                   glass.setVisibility(View.GONE);
+          @@ -966,7 +875,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+ 
+               private boolean isTopPill(View v) {
+                   int id = v.getId();
+          -        return id == R.id.btnInputs || id == R.id.btnWifi || id == R.id.btnSettings;
+          +        return id == R.id.btnBluetooth || id == R.id.btnWifi || id == R.id.btnSettings;
+               }
+ 
+               /** Sends the focus shape onto a pill: from a tile it glides up and narrows into the pill. */
+          @@ -983,110 +892,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   glider.moveTo(l, t, l + pill.getWidth(), t + pill.getHeight(), pill.getHeight() / 2f);
+               }
+ 
+          -    /** The shelf's two lines. An empty description takes no room, so the title keeps its place. */
+          -    private void setHeroText(String title, String where, String desc) {
+          -        heroName.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, titleSizeSp(title));
+          -        heroName.setText(title);
+          -        heroWhere.setText(where);
+          -        heroWhere.setVisibility(where.isEmpty() ? View.GONE : View.VISIBLE);
+          -        // The description sits further down under a country line; with none, close under the name.
+          -        ViewGroup.MarginLayoutParams descLp = (ViewGroup.MarginLayoutParams) heroDesc.getLayoutParams();
+          -        int top = Math.round((where.isEmpty() ? 6f : 9.5f) * density);
+          -        if (descLp.topMargin != top) {
+          -            descLp.topMargin = top;
+          -            heroDesc.setLayoutParams(descLp);
+          -        }
+          -        heroDesc.setText(desc);
+          -        heroDesc.setVisibility(desc.isEmpty() ? View.GONE : View.VISIBLE);
+          -    }
+          -
+          -    /**
+          -     * Shouting titles are calmed down: "THE RIBBON HERO" becomes "The Ribbon Hero". A title that
+          -     * already has lower case is left exactly as its studio wrote it, so "LEGO Star Wars" and
+          -     * "WALL·E" keep their capitals instead of being flattened to "Lego" and "Wall·e".
+          -     */
+          -    private static String titleCase(String title) {
+          -        if (title == null || title.isEmpty()) return title;
+          -        for (int i = 0; i < title.length(); i++) {
+          -            if (Character.isLowerCase(title.charAt(i))) return title;
+          -        }
+          -        StringBuilder out = new StringBuilder(title.length());
+          -        boolean start = true;
+          -        for (int i = 0; i < title.length(); i++) {
+          -            char c = title.charAt(i);
+          -            out.append(start ? Character.toUpperCase(c) : Character.toLowerCase(c));
+          -            // A new word begins after a space or any of the marks a title tends to use.
+          -            start = c == ' ' || c == '-' || c == ':' || c == '.' || c == '\'' || c == '(' || c == '/';
+          -        }
+          -        return out.toString();
+          -    }
+          -
+          -    /**
+          -     * The largest size at which the name still fits on one line, up to its share of the width.
+          -     * Names run longer than app names ("Wroclaw Market Square"), and a name cut short tells the
+          -     * viewer nothing, so a long one is set smaller rather than clipped.
+          -     */
+          -    private float titleSizeSp(String title) {
+          -        if (title == null || title.isEmpty() || heroNameMaxWidth <= 0) return HERO_TITLE_MAX_SP;
+          -        android.text.TextPaint paint = new android.text.TextPaint(heroName.getPaint());
+          -        float scaled = getResources().getDisplayMetrics().scaledDensity;
+          -        for (float sp = HERO_TITLE_MAX_SP; sp > HERO_TITLE_MIN_SP; sp -= 2f) {
+          -            paint.setTextSize(sp * scaled);
+          -            if (paint.measureText(title) <= heroNameMaxWidth) return sp;
+          -        }
+          -        return HERO_TITLE_MIN_SP;
+          -    }
+          -
+          -    /**
+          -     * Follows the rotation: the shelf names whichever place is on screen. Called after the picture
+          -     * changes, so the words and the picture never disagree.
+          -     */
+          -    private void setPlace(File picture) {
+          -        String[] about = placesMode ? PlaceWallpapers.describe(picture) : null;
+          -        String title = about != null ? titleCase(about[0]) : null;
+          -        String overview = about != null ? about[1] : "";
+          -        String country = about != null && about.length > 2 ? about[2] : "";
+          -        if (title == null ? placeName == null : title.equals(placeName)) return;
+          -        placeName = title;
+          -        placeText = overview;
+          -        placeCountry = country;
+          -        // When the shelf is up, the words fade out with the old picture and back in with the new
+          -        // one, inside the picture's own cross-fade: swapped at once, the next place's name sat over
+          -        // the last one's picture while it faded. The layout listener puts the shelf back where it
+          -        // belongs once the new lines have been measured.
+          -        if (heroShown && title != null) {
+          -            heroShelf.animate().cancel();
+          -            heroShelf.animate().alpha(0f).setDuration(reducedMotion ? 100 : 250).withEndAction(() -> {
+          -                setHeroText(title, country, overview);
+          -                if (heroShown) heroShelf.animate().alpha(1f).setDuration(reducedMotion ? 120 : 400).start();
+          -            }).start();
+          -        }
+          -    }
+          -
+          -    /**
+          -     * The glow used to be a full-screen radial GradientDrawable. On Android 10 that drawable is
+          -     * drawn on the CPU, so fading it for half a second redrew 1920×1080 every frame and the
+          -     * highlight looked like it was running at a few frames per second. A small bitmap stretched
+          -     * over the screen is one texture; changing apps only uploads it once.
+          -     */
+          -    private void setAmbient(int color) {
+          -        setAmbient(color, false);
+          -    }
+          -
+          -    private FadeTopFrame gridWrap;
+          -
+          -    /** Turns the top fade on while any row reaches into its band, with room for a focused tile's zoom. */
+          -    private void updateTopFade() {
+          -        if (gridWrap == null) return;
+          -        float band = 56 * density + 24 * density;
+          -        boolean inBand = false;
+          -        for (int i = 0; i < grid.getChildCount() && !inBand; i++) {
+          -            View child = grid.getChildAt(i);
+          -            inBand = grid.getTop() + child.getTop() + child.getTranslationY() < band;
+          -        }
+          -        gridWrap.setFadeStrength(inBand ? 1f : 0f);
+          -    }
+          -
+               /**
+                * The dock row sits towards the bottom of the screen, leaving room for rows_below_dock grid rows
+                * under it; the rest of the grid stays below until you press Down. Sets the grid's top padding
+          @@ -1098,8 +903,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   // Item height follows the tile size, which follows the column count (AppAdapter.tileWidthPx).
+                   int inner = grid.getWidth() - grid.getPaddingLeft() - grid.getPaddingRight();
+                   int itemH = AppAdapter.itemHeightPx(AppAdapter.tileHeightPx(AppAdapter.tileWidthPx(inner, COLUMNS, density)), density);
+          -        int dockRow = itemH + (int) ((6 + 12) * density);   // item height plus DockDecoration offsets
+          -        int want = Math.max(0, h - dockRow - itemH * rowsBelowDockSetting - (int) (30 * density));
+          +        // Dock cells omit the lower rows' 29dp label. Reserve 26dp for the top of the next row.
+          +        rowStep = itemH;
+          +        int dockRow = itemH - Math.round(29 * density) + (int)(6 * density) + (int)(9 * density);
+          +        int want = Math.max(0, h - dockRow - itemH * rowsBelowDockSetting - Math.round(26 * density));
+                   if (grid.getPaddingTop() == want) return true;
+                   grid.setPadding(grid.getPaddingLeft(), want, grid.getPaddingRight(), grid.getPaddingBottom());
+                   return false;
+          @@ -1122,10 +929,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                           // Parked here rather than by the layout listener alone: while frames are held, the
+                           // second layout pass that listener relies on does not always come.
+                           boolean parked = parkDock();
+          -                // The place's name and lines come in the same frame as the picture they describe,
+          -                // whenever focus lands in the dock, where the shelf shows.
+                           boolean whole = adapter.getItemCount() > 0 && grid.getChildCount() > 0 && parked
+          -                        && (wallBitmap != null || !expectsWallpaper) && (heroShown || lastFocused >= COLUMNS);
+          +                        && (wallBitmap != null || !expectsWallpaper);
+                           if (!whole && android.os.SystemClock.uptimeMillis() - start < FIRST_FRAME_WAIT_MS) {
+                               return false;   // skip this frame; the next traversal asks again
+                           }
+          @@ -1140,108 +945,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   });
+               }
+ 
+          -    /** Tells the glass the glow's colour and strength, so what shows through matches around it. */
+          -    private void syncGlassGlow() {
+          -        Backdrop.setGlow(ambientShape(), glowFrom, ambientColor, glowMix, ambient.getAlpha());
+          -    }
+          -
+          -    /** Runs the glass through the same colour blend as the room's TransitionDrawable. */
+          -    private void blendGlassGlow(int from, long ms) {
+          -        if (glowBlend != null) glowBlend.cancel();
+          -        glowFrom = from;
+          -        glowMix = 0f;
+          -        glowBlend = android.animation.ValueAnimator.ofFloat(0f, 1f);
+          -        glowBlend.setDuration(ms);
+          -        glowBlend.addUpdateListener(a -> {
+          -            glowMix = (float) a.getAnimatedValue();
+          -            syncGlassGlow();
+          -        });
+          -        glowBlend.start();
+          -    }
+          -
+          -    /** The glow's shape in white, drawn on first use and kept: a tint gives it each app's colour. */
+          -    private Bitmap ambientShape() {
+          -        if (ambientShape != null) return ambientShape;
+          -        int w = 480;
+          -        int h = 270;
+          -        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+          -        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+          -        paint.setShader(new RadialGradient(
+          -                w * 0.32f, h * 0.42f, w * 0.62f,
+          -                new int[]{0x5CFFFFFF, 0x26FFFFFF, 0x00FFFFFF},
+          -                new float[]{0f, 0.45f, 1f},
+          -                Shader.TileMode.CLAMP));
+          -        new Canvas(bmp).drawRect(0, 0, w, h, paint);
+          -        ambientShape = bmp;
+          -        return bmp;
+          -    }
+          -
+          -    /** With crossFade, the old glow fades into the new one (two small textures, one blend). */
+          -    private void setAmbient(int color, boolean crossFade) {
+          -        if (color == ambientColor && ambient.getBackground() != null) return;
+          -        android.graphics.drawable.Drawable old = ambient.getBackground();
+          -        if (old instanceof android.graphics.drawable.TransitionDrawable) {
+          -            android.graphics.drawable.TransitionDrawable t = (android.graphics.drawable.TransitionDrawable) old;
+          -            old = t.getDrawable(t.getNumberOfLayers() - 1);   // a blend still running: start from where it was heading
+          -        }
+          -        int previous = ambientColor;
+          -        ambientColor = color;
+          -        // Every app's glow is the same shape in a different colour, so the shape is drawn once and
+          -        // each app only tints it. Drawing a fresh bitmap per move cost a CPU fill, half a megabyte
+          -        // and a texture upload every time focus moved, which is what made moving around feel heavy
+          -        // once every tile, not only the dock, tinted the room.
+          -        BitmapDrawable drawable = new BitmapDrawable(getResources(), ambientShape());
+          -        drawable.setGravity(Gravity.FILL);
+          -        drawable.setColorFilter(new android.graphics.PorterDuffColorFilter(
+          -                0xFF000000 | color, android.graphics.PorterDuff.Mode.SRC_IN));
+          -        if (crossFade && old != null) {
+          -            android.graphics.drawable.TransitionDrawable t = new android.graphics.drawable.TransitionDrawable(
+          -                    new android.graphics.drawable.Drawable[]{old, drawable});
+          -            t.setCrossFadeEnabled(true);
+          -            ambient.setBackground(t);
+          -            t.startTransition(450);
+          -            // The glass blends with the room, over the same 450 ms, instead of jumping ahead of it.
+          -            blendGlassGlow(previous, 450);
+          -        } else {
+          -            ambient.setBackground(drawable);
+          -            if (glowBlend != null) glowBlend.cancel();
+          -            glowFrom = color;
+          -            glowMix = 1f;
+          -            syncGlassGlow();
+          -        }
+          -    }
+          -
+          -    /** Focus has left the apps altogether: both the shelf and the glow go. */
+          -    private void hideHero() {
+          -        hideShelf();
+          -        if (!ambientShown) return;
+          -        ambientShown = false;
+          -        ambient.animate().alpha(0f).setDuration(reducedMotion ? 140 : 300)
+          -                .setUpdateListener(a -> syncGlassGlow()).start();
+          -    }
+          -
+          -    private void hideShelf() {
+          -        if (!heroShown) return;
+          -        heroShown = false;
+          -        heroShelf.animate().alpha(0f).setDuration(reducedMotion ? 100 : 160).start();
+          -    }
+          -
+          -    /**
+          -     * Lights the room in this app's colour. From one app to the next it blends straight across,
+          -     * with no dip to plain in between, whether the move is along the dock, down into the grid or
+          -     * back up again.
+          -     */
+          -    private void showAmbient(int color) {
+          -        if (!ambientShown) {
+          -            setAmbient(color);
+          -            ambient.animate().alpha(1f).setDuration(reducedMotion ? 160 : 600)
+          -                    .setUpdateListener(a -> syncGlassGlow()).start();
+          -            ambientShown = true;
+          -        } else if (color != ambientColor) {
+          -            setAmbient(color, !reducedMotion);
+          -        }
+          -    }
+          -
+               private void hideGlass() {
+                   glassShown = false;
+               }
+          @@ -1293,6 +996,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+               /** Picks the app up: it wiggles, the arrows carry it, and OK or Back puts it down. */
+               private void startMove(String key) {
+                   int pos = adapter.positionOf(key);
+          +        grid.removeOnScrollListener(focusWhenSettled);
+                   RecyclerView.ViewHolder vh = grid.findViewHolderForAdapterPosition(pos);
+                   if (vh == null || !adapter.canMove(pos)) return;
+                   movingPos = pos;
+          @@ -1368,6 +1072,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+ 
+               @Override
+               public boolean dispatchKeyEvent(KeyEvent event) {
+          +        if (waitingForUnlock) return super.dispatchKeyEvent(event);
+                   int code = event.getKeyCode();
+                   if (code == swallowRelease && event.getAction() == KeyEvent.ACTION_UP) {
+                       swallowRelease = -1;
+          @@ -1410,7 +1115,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                       return position % COLUMNS == COLUMNS - 1 || position == count - 1;
+                   }
+                   if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+          -            if (position < COLUMNS) return false;          // dock row: let focus move to the top bar
+          +            if (position < COLUMNS) {
+          +                if (position < 0) return false;
+          +                int[] ids = {R.id.btnWifi,R.id.btnWifi,R.id.btnBluetooth,R.id.btnBluetooth,R.id.btnSettings};
+          +                if (findViewById(ids[position]).requestFocus()) returnDockToRest();
+          +                return true;
+          +            }
+                       target = position - COLUMNS;
+                   } else {
+                       int lastRowStart = ((count - 1) / COLUMNS) * COLUMNS;
+          @@ -1440,6 +1150,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                       return;
+                   }
+                   final int pos = Math.max(0, Math.min(position, adapter.getItemCount() - 1));
+          +        grid.removeOnScrollListener(focusWhenSettled);
+                   RecyclerView.ViewHolder vh = grid.findViewHolderForAdapterPosition(pos);
+                   if (vh != null) {
+                       View card = vh.itemView.findViewById(R.id.card);
+          @@ -1458,78 +1169,163 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+ 
+               // ---- top bar ---------------------------------------------------------------------------------
+ 
+          -    private void updateShamsiDate() {
+          -        if (shamsi) shamsiDate.setText(Shamsi.today());
+          +    private void radio(TextView v, String title, boolean off, String name) {
+          +        String label = name == null || off ? "" : name.trim();
+          +        boolean compact = label.isEmpty();
+          +        float alpha = off ? .68f : 1f;
+          +        if (v.getAlpha() != alpha) {
+          +            v.setAlpha(alpha);
+          +            v.invalidate();
+          +        }
+          +        v.setContentDescription(title + (off ? " off" : compact ? "" : ", " + label));
+          +        if (label.contentEquals(v.getText())) return;
+          +        int pad = Math.round((compact ? 8.5f : 11.475f) * density);
+          +        v.setPaddingRelative(pad, 0, pad, 0);
+          +        v.setCompoundDrawablePadding(compact ? 0 : Math.round(5.95f * density));
+          +        v.setMaxWidth(Math.round((compact ? 35.7f : 142f) * density));
+          +        v.setMinWidth(Math.round(35.7f * density));
+          +        ViewGroup.LayoutParams lp = v.getLayoutParams();
+          +        lp.width = compact ? Math.round(35.7f * density) : ViewGroup.LayoutParams.WRAP_CONTENT;
+          +        v.setLayoutParams(lp);
+          +        v.setText(label);
+               }
+ 
+          -    /** Shows the Wi-Fi network name on the button when we can read it, otherwise the connection type. */
+               private void updateWifiLabel() {
+          -        if (btnWifi.getVisibility() == View.GONE) return;   // show_network_pill off
+          -        String text = getString(R.string.wifi);
+          -        boolean vpn = false, online = false;
+          -        int icon = R.drawable.ic_wifi;
+          +        boolean off = false;
+          +        String name = null;
+                   try {
+          -            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+          -            boolean wifi = false, ethernet = false;
+          -            // All networks, not just the active one: with a VPN up the active network is the VPN itself.
+          -            for (Network net : cm != null ? cm.getAllNetworks() : new Network[0]) {
+          -                NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+          -                if (caps == null) continue;
+          -                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+          -                    vpn = true;
+          -                    continue;
+          -                }
+          -                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue;
+          -                online = true;
+          -                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) ethernet = true;
+          -                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) wifi = true;
+          -            }
+          -            if (!online) {
+          -                text = getString(R.string.offline);
+          -                vpn = false;
+          -            } else if (ethernet) {
+          -                text = getString(R.string.ethernet);
+          -                icon = R.drawable.ic_ethernet;
+          -            } else if (wifi) {
+          -                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+          -                WifiInfo info = wm != null ? wm.getConnectionInfo() : null;
+          -                String ssid = info != null ? info.getSSID() : null;
+          -                if (ssid != null) {
+          -                    ssid = ssid.replace("\"", "").trim();
+          -                    if (!ssid.isEmpty() && !ssid.contains("unknown") && !ssid.equals("0x")) text = ssid;
+          +            WifiManager wifi = getApplicationContext().getSystemService(WifiManager.class);
+          +            off = wifi == null || !wifi.isWifiEnabled();
+          +            WifiInfo info = off ? null : wifi.getConnectionInfo();
+          +            if (info != null && info.getSupplicantState() == android.net.wifi.SupplicantState.COMPLETED) {
+          +                String raw = info.getSSID();
+          +                if (raw != null && !"<unknown ssid>".equalsIgnoreCase(raw) && !"0x".equals(raw)) {
+          +                    name = raw.length() >= 2 && raw.startsWith("\"") && raw.endsWith("\"")
+          +                            ? raw.substring(1, raw.length()-1) : raw;
+                           }
+                       }
+          -        } catch (Exception ignored) {
+          -        }
+          -        // With a VPN app configured, a VPN that is down matters too: show a red "VPN off" capsule then.
+          -        boolean vpnDown = !vpn && online && !vpnApp.isEmpty();
+          -        if (vpn || vpnDown) {
+          -            // Network name, then the green lock-and-VPN (or red "VPN off") capsule drawn in place of the word.
+          -            String badge = getString(vpn ? R.string.vpn : R.string.vpn_off);
+          -            VpnBadge span = new VpnBadge(vpn ? getDrawable(R.drawable.ic_lock) : null, density);
+          -            // The pill has a maximum width and ellipsizes at the end, which would cut the badge off after
+          -            // a long network name, so shorten the name to whatever room the badge leaves. The total paddings
+          -            // include the Wi-Fi icon.
+          -            TextPaint paint = btnWifi.getPaint();
+          -            float room = btnWifi.getMaxWidth() - btnWifi.getTotalPaddingStart() - btnWifi.getTotalPaddingEnd()
+          -                    - span.getSize(paint, badge, 0, badge.length(), null) - paint.measureText(" ") - 2 * density;
+          -            text = TextUtils.ellipsize(text, paint, Math.max(0, room), TextUtils.TruncateAt.END).toString();
+          -            SpannableString label = new SpannableString(text + " " + badge);
+          -            label.setSpan(span, text.length() + 1, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+          -            btnWifi.setText(label);
+          -        } else {
+          -            btnWifi.setText(text);
+          +        } catch (RuntimeException ignored) {}
+          +        radio(btnWifi, "Wi-Fi", off, name);
+          +    }
+          +
+          +    private android.bluetooth.BluetoothAdapter bt;
+          +    private final java.util.Map<Integer,android.bluetooth.BluetoothProfile> profiles = new java.util.TreeMap<>();
+          +    private android.bluetooth.BluetoothProfile.ServiceListener listener;
+          +    private final Runnable refreshRadios = () -> { updateWifiLabel(); updateBluetooth(); };
+          +    private final BroadcastReceiver radioReceiver = new BroadcastReceiver() {
+          +        @Override public void onReceive(Context context, Intent intent) {
+          +            refreshRadios.run();
+          +            handler.removeCallbacks(refreshRadios);
+          +            handler.postDelayed(refreshRadios, 700);
+                   }
+          -        btnWifi.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0);
+          +    };
+          +
+          +    private void startRadios() {
+          +        IntentFilter filter = new IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION);
+          +        filter.addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION);
+          +        filter.addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED);
+          +        filter.addAction(android.bluetooth.BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED);
+          +        filter.addAction(android.bluetooth.BluetoothDevice.ACTION_NAME_CHANGED);
+          +        filter.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED);
+          +        filter.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
+          +        if (Build.VERSION.SDK_INT >= 33) registerReceiver(radioReceiver, filter, Context.RECEIVER_EXPORTED);
+          +        else registerReceiver(radioReceiver, filter);
+          +        android.bluetooth.BluetoothManager manager = getSystemService(android.bluetooth.BluetoothManager.class);
+          +        bt = manager == null ? null : manager.getAdapter();
+          +        updateBluetooth();
+               }
+ 
+          -    /** The network pill opens the VPN app when one is configured and installed, otherwise Wi-Fi settings. */
+          -    private void openNetworkPill() {
+          -        Intent i = vpnApp.isEmpty() ? null : getPackageManager().getLeanbackLaunchIntentForPackage(vpnApp);
+          -        if (i == null && !vpnApp.isEmpty()) i = getPackageManager().getLaunchIntentForPackage(vpnApp);
+          -        open(i != null ? i : systemIntent(Settings.ACTION_WIFI_SETTINGS));
+          +    private void releaseProfile(int id, android.bluetooth.BluetoothProfile proxy) {
+          +        try { bt.closeProfileProxy(id, proxy); } catch (RuntimeException ignored) {}
+          +    }
+          +
+          +    private void stopRadios() {
+          +        unregisterReceiver(radioReceiver);
+          +        handler.removeCallbacks(refreshRadios);
+          +        listener = null;
+          +        for (Integer id : new java.util.ArrayList<>(profiles.keySet())) releaseProfile(id, profiles.get(id));
+          +        profiles.clear();
+          +    }
+          +
+          +    private void updateBluetooth() {
+          +        boolean off = bt == null;
+          +        String name = null;
+          +        try {
+          +            if (bt != null) off = !bt.isEnabled();
+          +            if (!off && listener == null) {
+          +                listener = new android.bluetooth.BluetoothProfile.ServiceListener() {
+          +                    public void onServiceConnected(int id, android.bluetooth.BluetoothProfile proxy) {
+          +                        if (listener != this) { releaseProfile(id, proxy); return; }
+          +                        profiles.put(id, proxy);
+          +                        updateBluetooth();
+          +                    }
+          +                    public void onServiceDisconnected(int id) {
+          +                        if (listener == this) { profiles.remove(id); updateBluetooth(); }
+          +                    }
+          +                };
+          +                for (int id : new int[]{android.bluetooth.BluetoothProfile.A2DP,
+          +                        android.bluetooth.BluetoothProfile.HEADSET}) {
+          +                    bt.getProfileProxy(MainActivity.this, listener, id);
+          +                }
+          +            }
+          +            if (!off) {
+          +                java.util.List<android.bluetooth.BluetoothDevice> devices = new java.util.ArrayList<>();
+          +                for (android.bluetooth.BluetoothProfile profile : profiles.values())
+          +                    devices.addAll(profile.getConnectedDevices());
+          +                android.bluetooth.BluetoothManager manager = getSystemService(android.bluetooth.BluetoothManager.class);
+          +                if (manager != null && devices.isEmpty()) {
+          +                    try { devices.addAll(manager.getConnectedDevices(android.bluetooth.BluetoothProfile.GATT)); }
+          +                    catch (RuntimeException unsupported) {}
+          +                }
+          +                for (android.bluetooth.BluetoothDevice device : devices) {
+          +                    String candidate = device.getName();
+          +                    if (candidate != null && !candidate.trim().isEmpty()) { name = candidate; break; }
+          +                }
+          +            }
+          +        } catch (RuntimeException ignored) {}
+          +        radio(btnBluetooth, "Bluetooth", off, name);
+               }
+ 
+          +    private static final String BLUE = "com.canznoe.czsettings";
+          +    private static final String BLUE_HOME = "com.canzone.activity.HomeActivity";
+          +
+          +    private boolean launchPage(ComponentName page) {
+          +        try {
+          +            startActivity(new Intent().setComponent(page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+          +            return true;
+          +        } catch (RuntimeException blocked) { return false; }
+          +    }
+          +
+          +    private void projector(String key) {
+          +        if (!"home".equals(key)) {
+          +            // An H1-specific component captured from the running settings screen takes priority.
+          +            java.io.File folder = getExternalFilesDir(null);
+          +            if (folder != null) {
+          +                try (java.io.BufferedReader reader = new java.io.BufferedReader(
+          +                        new java.io.FileReader(new java.io.File(folder, key + ".component")))) {
+          +                    ComponentName page = ComponentName.unflattenFromString(reader.readLine().trim());
+          +                    if (page != null && !page.getPackageName().equals(getPackageName())
+          +                            && !page.equals(new ComponentName(BLUE, BLUE_HOME)) && launchPage(page)) return;
+          +                } catch (java.io.IOException | RuntimeException ignored) {}
+          +            }
+          +            String pattern = "projection".equals(key) ? "(projection|projector|project)"
+          +                    : "wifi".equals(key) ? "(wifi|network|networking|wlan)" : "(bluetooth|bt)";
+          +            try {
+          +                android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(BLUE,
+          +                        android.content.pm.PackageManager.GET_ACTIVITIES);
+          +                ComponentName match = null;
+          +                if (info.activities != null) for (android.content.pm.ActivityInfo item : info.activities) {
+          +                    if (!item.exported || !item.enabled) continue;
+          +                    String simple = item.name.substring(item.name.lastIndexOf('.') + 1);
+          +                    if (!simple.matches("(?i)" + pattern + "(settings?)?(activity)?")) continue;
+          +                    if (match != null) { match = null; break; }
+          +                    match = new ComponentName(BLUE, item.name);
+          +                }
+          +                if (match != null && launchPage(match)) return;
+          +            } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException ignored) {}
+          +        }
+          +        if (!launchPage(new ComponentName(BLUE, BLUE_HOME))) openOriginalHome();
+          +    }
+ 
+               /**
+                * China-market MIUI TV firmware answers no standard Settings intents at all; open Xiaomi's own
+          @@ -1545,21 +1341,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                   return new Intent(standardAction);   // nothing found: let open() show the can't-open toast
+               }
+ 
+          -    /** Hides the Inputs pill when it would have nothing to list: streaming boxes have no HDMI-in, AV or tuner. */
+          -    private void updateInputsButton() {
+          -        boolean any = liveTvIntent() != null || !sourcePanelService.isEmpty();
+          -        TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
+          -        if (!any && tim != null) {
+          -            for (TvInputInfo info : tim.getTvInputList()) {
+          -                if (info.isPassthroughInput()) {
+          -                    any = true;
+          -                    break;
+          -                }
+          -            }
+          -        }
+          -        btnInputs.setVisibility(any ? View.VISIBLE : View.GONE);
+          -    }
+          -
+               /** The Live TV app's launch intent: its leanback entry point, or the configured action if it has none. */
+               private Intent liveTvIntent() {
+                   if (liveTvPkg.isEmpty()) return null;
+          @@ -1621,85 +1402,26 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+                * it. Here Home's own focus shape glides from the pill to the first row, the way it glides into
+                * the dock's tray, and the menu's glass paints it over itself.
+                */
+          -    private void showInputs() {
+          +    private void openOriginalHome() {
+          +        // Explicit one-time launch. Never clear preferred activities or request a new Home role.
+          +        Intent original = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+          +                .setClassName("com.canzone.amllauncher", "com.canzone.activity.HomeActivity")
+          +                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+          +        try { startActivity(original); }
+          +        catch (RuntimeException ex) { Toast.makeText(this, R.string.not_available, Toast.LENGTH_SHORT).show(); }
+          +    }
+          +
+          +    private void showSettingsMenu() {
+                   if (openMenu != null) return;
+          -        View anchor = btnInputs;
+          +        View anchor = findViewById(R.id.btnSettings);
+                   FrameLayout panel = (FrameLayout) getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
+                   LinearLayout rows = panel.findViewById(R.id.rows);
+                   Runnable close = () -> closeMenu(false);
+          -
+          -        // Compact: as wide as the Inputs pill (a touch wider so "HDMI 1" fits), hanging right below it.
+          -        int width = Math.max(anchor.getWidth(), (int) (150 * density));
+          -        TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
+          -        boolean sawNonHdmi = false;
+          -        String tunerId = null;
+          -        boolean tunerIsHw = false;
+          -        if (tim != null) {
+          -            List<TvInputInfo> inputs = new ArrayList<>(tim.getTvInputList());
+          -            // HDMI ports first in port order, then AV and the rest.
+          -            Collections.sort(inputs, (a, b) -> {
+          -                boolean ha = a.getType() == TvInputInfo.TYPE_HDMI, hb = b.getType() == TvInputInfo.TYPE_HDMI;
+          -                if (ha != hb) return ha ? -1 : 1;
+          -                return String.valueOf(a.loadLabel(this)).compareToIgnoreCase(String.valueOf(b.loadLabel(this)));
+          -            });
+          -            // Some TVs (Sony) report every HDMI port as connected whether or not anything is plugged in,
+          -            // so drop the HDMI status then. A TV with every port really in use loses it too.
+          -            int hdmiPorts = 0, hdmiConnected = 0;
+          -            for (TvInputInfo info : inputs) {
+          -                if (!info.isPassthroughInput() || info.getType() != TvInputInfo.TYPE_HDMI) continue;
+          -                hdmiPorts++;
+          -                if (tim.getInputState(info.getId()) == TvInputManager.INPUT_STATE_CONNECTED) hdmiConnected++;
+          -            }
+          -            boolean hdmiStateBogus = hdmiPorts > 1 && hdmiConnected == hdmiPorts;
+          -            for (TvInputInfo info : inputs) {
+          -                if (info.getType() == TvInputInfo.TYPE_TUNER
+          -                        && (info.getServiceInfo().applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0) {
+          -                    // Prefer a hardware tuner: the framework names those ".../HW<n>". System apps such as
+          -                    // AirPlay also register software inputs of type TUNER and may sort first (seen on TCL G05).
+          -                    boolean hw = info.getId().matches(".*/HW\\d+$");
+          -                    if (tunerId == null || (hw && !tunerIsHw) || (hw == tunerIsHw && info.getId().compareTo(tunerId) < 0)) {
+          -                        tunerId = info.getId();
+          -                        tunerIsHw = hw;
+          -                    }
+          -                }
+          -                if (!info.isPassthroughInput()) continue;
+          -                CharSequence l = info.loadLabel(this);
+          -                String label = l == null ? info.getId() : l.toString();
+          -                boolean hdmi = info.getType() == TvInputInfo.TYPE_HDMI;
+          -                if (hdmi && !label.toUpperCase(Locale.ROOT).contains("HDMI")) label = "HDMI " + label;
+          -                final String id = info.getId();
+          -                int state = hdmi && hdmiStateBogus ? -1 : tim.getInputState(id);
+          -                if (!hdmi && rows.getChildCount() > 0 && !sawNonHdmi) addSeparator(rows);
+          -                if (!hdmi) sawNonHdmi = true;
+          -                addInputRow(rows, close, hdmi ? R.drawable.ic_hdmi : R.drawable.ic_av, label, state,
+          -                        () -> openInput(id));
+          -            }
+          -        }
+          -        // Nothing to list where there is no TvInputManager: the TV's own source panel switches inputs.
+          -        if (rows.getChildCount() == 0 && !sourcePanelService.isEmpty()) {
+          -            addInputRow(rows, close, R.drawable.ic_input, getString(R.string.inputs), -1, this::openSourcePanel);
+          -        }
+          -        Intent liveTv = liveTvIntent();
+          -        if (liveTv != null && tunerId != null) {
+          -            liveTv = new Intent(Intent.ACTION_VIEW)
+          -                    .setDataAndType(TvContract.buildChannelUriForPassthroughInput(tunerId), "vnd.android.cursor.item/channel")
+          -                    .setPackage(liveTvPkg);
+          -        }
+          -        if (liveTv != null && config.showLiveTv) {
+          -            if (rows.getChildCount() > 0) addSeparator(rows);
+          -            final Intent liveTvIntent = liveTv;
+          -            addInputRow(rows, close, R.drawable.ic_livetv, getString(R.string.live_tv), -1, () -> open(liveTvIntent));
+          -        }
+          -        if (rows.getChildCount() == 0) {
+          -            Toast.makeText(this, R.string.no_inputs, Toast.LENGTH_SHORT).show();
+          -            return;
+          -        }
+          -
+          -        // Fit the widest row: TVs that report a status on every port (Sony) would otherwise squeeze the names out.
+          -        panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+          -        width = Math.max(width, panel.getMeasuredWidth());
+          -
+          -        showMenu(panel, rows, anchor, width, false);
+          +        addInputRow(rows, close, R.drawable.ic_input, "Projection Settings", -1, () -> projector("projection"));
+          +        addInputRow(rows, close, R.drawable.ic_settings, "Projector Settings", -1, () -> projector("home"));
+          +        addInputRow(rows, close, R.drawable.ic_settings, "Android Settings", -1,
+          +                () -> open(systemIntent(Settings.ACTION_SETTINGS)));
+          +        showMenu(panel, rows, anchor, Math.round(222 * density), false);
+               }
+ 
+               /**
+          diff --git a/launcher/app/src/main/res/drawable/ic_bt_link.xml b/launcher/app/src/main/res/drawable/ic_bt_link.xml
+          new file mode 100644
+          index 0000000..c6e3edd
+          --- /dev/null
+          +++ b/launcher/app/src/main/res/drawable/ic_bt_link.xml
+          @@ -0,0 +1,4 @@
+          +<vector xmlns:android="http://schemas.android.com/apk/res/android"
+          +    android:width="18.7dp" android:height="18.7dp" android:viewportWidth="24" android:viewportHeight="24">
+          +    <path android:fillColor="#FFFFFFFF" android:pathData="M17.71,7.71L12,2H11V9.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L11,14.41V22H12L17.71,16.29L13.41,12ZM13,5.83L14.88,7.71L13,9.59ZM14.88,16.29L13,18.17V14.41Z"/>
+          +</vector>
+          diff --git a/launcher/app/src/main/res/drawable/ic_ethernet.xml b/launcher/app/src/main/res/drawable/ic_ethernet.xml
+          index 90a7722..08b3e8b 100644
+          --- a/launcher/app/src/main/res/drawable/ic_ethernet.xml
+          +++ b/launcher/app/src/main/res/drawable/ic_ethernet.xml
+          @@ -1,6 +1,6 @@
+           <?xml version="1.0" encoding="utf-8"?>
+           <vector xmlns:android="http://schemas.android.com/apk/res/android"
+          -    android:width="22dp" android:height="22dp"
+          +    android:width="18.7dp" android:height="18.7dp"
+               android:viewportWidth="24" android:viewportHeight="24">
+               <path android:fillColor="#FFFFFFFF"
+                   android:pathData="M7.77,6.76L6.23,5.48 0.82,12l5.41,6.52 1.54,-1.28L3.42,12l4.35,-5.24zM7,13h2v-2L7,11v2zM17,11h-2v2h2v-2zM11,13h2v-2h-2v2zM17.77,5.48l-1.54,1.28L20.58,12l-4.35,5.24 1.54,1.28L23.18,12l-5.41,-6.52z" />
+          diff --git a/launcher/app/src/main/res/drawable/ic_input.xml b/launcher/app/src/main/res/drawable/ic_input.xml
+          index 9a8de82..e73b227 100644
+          --- a/launcher/app/src/main/res/drawable/ic_input.xml
+          +++ b/launcher/app/src/main/res/drawable/ic_input.xml
+          @@ -1,7 +1,7 @@
+           <?xml version="1.0" encoding="utf-8"?>
+           <!-- Material Icons "input" (Apache 2.0): a screen with an arrow coming in, the usual sign for source / input. -->
+           <vector xmlns:android="http://schemas.android.com/apk/res/android"
+          -    android:width="18.7dp" android:height="18.7dp"
+          +    android:width="15.9dp" android:height="15.9dp"
+               android:viewportWidth="24" android:viewportHeight="24">
+               <path android:fillColor="#FFFFFFFF"
+                   android:pathData="M21,3.01H3c-1.1,0 -2,0.9 -2,2V9h2V4.99h18v14.03H3V15H1v4.01c0,1.1 0.9,1.98 2,1.98h18c1.1,0 2,-0.88 2,-1.98v-14c0,-1.11 -0.9,-2 -2,-2zM11,16l4,-4 -4,-4v3H1v2h10v3z" />
+          diff --git a/launcher/app/src/main/res/drawable/ic_launch_home.xml b/launcher/app/src/main/res/drawable/ic_launch_home.xml
+          new file mode 100644
+          index 0000000..479d359
+          --- /dev/null
+          +++ b/launcher/app/src/main/res/drawable/ic_launch_home.xml
+          @@ -0,0 +1,7 @@
+          +<?xml version="1.0" encoding="utf-8"?>
+          +<vector xmlns:android="http://schemas.android.com/apk/res/android"
+          +    android:width="20dp" android:height="20dp"
+          +    android:viewportWidth="24" android:viewportHeight="24">
+          +    <path android:fillColor="#FFFFFFFF"
+          +        android:pathData="M12,3L2,12H5V21H10V15H14V21H19V12H22Z" />
+          +</vector>
+          diff --git a/launcher/app/src/main/res/drawable/ic_settings.xml b/launcher/app/src/main/res/drawable/ic_settings.xml
+          index 376889d..1941026 100644
+          --- a/launcher/app/src/main/res/drawable/ic_settings.xml
+          +++ b/launcher/app/src/main/res/drawable/ic_settings.xml
+          @@ -1,6 +1,6 @@
+           <?xml version="1.0" encoding="utf-8"?>
+           <vector xmlns:android="http://schemas.android.com/apk/res/android"
+          -    android:width="22dp" android:height="22dp"
+          +    android:width="18.7dp" android:height="18.7dp"
+               android:viewportWidth="24" android:viewportHeight="24">
+               <path android:fillColor="#FFFFFFFF"
+                   android:pathData="M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94c0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 0.23,-0.41 0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94L14.4,2.81c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 -0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 7.63,6.29L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22L2.74,8.87C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,11.36 4.8,11.69 4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 0.37,0.29 0.59,0.22l2.39,-0.96c0.5,0.38 1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,0 0.44,-0.17 0.47,-0.41l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,-3.32c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6s3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z" />
+          diff --git a/launcher/app/src/main/res/drawable/ic_wifi.xml b/launcher/app/src/main/res/drawable/ic_wifi.xml
+          index ecc3c8c..809c645 100644
+          --- a/launcher/app/src/main/res/drawable/ic_wifi.xml
+          +++ b/launcher/app/src/main/res/drawable/ic_wifi.xml
+          @@ -1,6 +1,6 @@
+           <?xml version="1.0" encoding="utf-8"?>
+           <vector xmlns:android="http://schemas.android.com/apk/res/android"
+          -    android:width="22dp" android:height="22dp"
+          +    android:width="18.7dp" android:height="18.7dp"
+               android:viewportWidth="24" android:viewportHeight="24">
+               <path android:fillColor="#FFFFFFFF"
+                   android:pathData="M1,9l2,2c4.97,-4.97 13.03,-4.97 18,0l2,-2C16.93,2.93 7.08,2.93 1,9zM9,17l3,3 3,-3c-1.65,-1.66 -4.34,-1.66 -6,0zM5,13l2,2c2.76,-2.76 7.24,-2.76 10,0l2,-2C15.14,9.14 8.87,9.14 5,13z" />
+          diff --git a/launcher/app/src/main/res/layout/activity_main.xml b/launcher/app/src/main/res/layout/activity_main.xml
+          index 75d357d..1cb138f 100644
+          --- a/launcher/app/src/main/res/layout/activity_main.xml
+          +++ b/launcher/app/src/main/res/layout/activity_main.xml
+          @@ -5,70 +5,6 @@
+               android:layout_height="match_parent"
+               android:background="#FF000000">
+ 
+          -    <!-- Ambient glow in the colour of the focused dock app. -->
+          -    <View
+          -        android:id="@+id/ambient"
+          -        android:layout_width="match_parent"
+          -        android:layout_height="match_parent"
+          -        android:alpha="0" />
+          -
+          -    <!-- Top shelf: the place's name, its country and what it is about, positioned above the dock in code.
+          -         The width is capped in code to a share of the space between the side paddings, so the
+          -         description wraps in a column instead of running the width of the screen. -->
+          -    <LinearLayout
+          -        android:id="@+id/heroShelf"
+          -        android:layout_width="wrap_content"
+          -        android:layout_height="wrap_content"
+          -        android:layout_marginStart="55dp"
+          -        android:orientation="vertical"
+          -        android:alpha="0">
+          -
+          -        <TextView
+          -            android:id="@+id/heroName"
+          -            android:layout_width="wrap_content"
+          -            android:layout_height="wrap_content"
+          -            android:textColor="#FFFFFFFF"
+          -            android:textSize="40sp"
+          -            android:fontFamily="@font/outfit"
+          -            android:fontVariationSettings="'wght' 300"
+          -            android:letterSpacing="-0.02"
+          -            android:includeFontPadding="false"
+          -            android:lineSpacingMultiplier="0.75"
+          -            android:maxLines="1"
+          -            android:ellipsize="end" />
+          -
+          -        <!-- The country close under the name, and the description a little further below it. -->
+          -        <TextView
+          -            android:id="@+id/heroWhere"
+          -            android:layout_width="wrap_content"
+          -            android:layout_height="wrap_content"
+          -            android:layout_marginTop="-1.5dp"
+          -            android:textColor="#CCFFFFFF"
+          -            android:textSize="16sp"
+          -            android:fontFamily="@font/outfit"
+          -            android:fontVariationSettings="'wght' 500"
+          -            android:letterSpacing="0.18"
+          -            android:textAllCaps="true"
+          -            android:includeFontPadding="false"
+          -            android:singleLine="true"
+          -            android:visibility="gone" />
+          -
+          -        <TextView
+          -            android:id="@+id/heroDesc"
+          -            android:layout_width="wrap_content"
+          -            android:layout_height="wrap_content"
+          -            android:layout_marginTop="9.5dp"
+          -            android:textColor="#B3FFFFFF"
+          -            android:textSize="14sp"
+          -            android:fontFamily="@font/outfit"
+          -            android:fontVariationSettings="'wght' 300"
+          -            android:lineSpacingExtra="2dp"
+          -            android:includeFontPadding="false"
+          -            android:maxLines="2"
+          -            android:ellipsize="end"
+          -            android:visibility="gone" />
+          -    </LinearLayout>
+          -
+               <LinearLayout
+                   android:layout_width="match_parent"
+                   android:layout_height="match_parent"
+          @@ -81,148 +17,57 @@
+                       android:layout_width="match_parent"
+                       android:layout_height="wrap_content">
+ 
+          -            <LinearLayout
+          -                android:id="@+id/leftBlock"
+          -                android:layout_width="match_parent"
+          -                android:layout_height="wrap_content"
+          +            <TextClock
+          +                android:id="@+id/clock"
+          +                android:layout_width="wrap_content"
+          +                android:layout_height="35.7dp"
+                           android:layout_alignParentStart="true"
+                           android:layout_toStartOf="@+id/topButtons"
+          -                android:layout_marginEnd="16dp"
+          -                android:orientation="vertical">
+          -
+          -                <!-- The header texts use gravity left, not start: the launcher lays out left to right
+          -                     (no supportsRtl), and with start a right-to-left script such as Arabic would move to the
+          -                     right edge of these full-width lines instead of staying under the clock. -->
+          -                <!-- The clock keeps the place it had under the greeting that used to sit above it. -->
+          -                <LinearLayout
+          -                    android:layout_width="match_parent"
+          -                    android:layout_height="wrap_content"
+          -                    android:layout_marginTop="15dp"
+          -                    android:orientation="horizontal"
+          -                    android:baselineAligned="false">
+          -
+          -                    <TextClock
+          -                        android:id="@+id/clock"
+          -                        android:layout_width="wrap_content"
+          -                        android:layout_height="wrap_content"
+          -                        android:format12Hour="h:mm"
+          -                        android:format24Hour="HH:mm"
+          -                        android:textColor="#FFFFFFFF"
+          -                        android:textSize="52sp"
+          -                        android:fontFamily="@font/outfit"
+          -                        android:fontVariationSettings="'wght' 300"
+          -                        android:letterSpacing="-0.04"
+          -                        android:includeFontPadding="false" />
+          -
+          -                    <!-- AM/PM over the date, both starting at the same line: the date on the digits'
+          -                         baseline, AM/PM resting halfway between the top of the digits and the date (placed in
+          -                         code). -->
+          -                    <FrameLayout
+          -                        android:layout_width="0dp"
+          -                        android:layout_weight="1"
+          -                        android:layout_height="match_parent"
+          -                        android:layout_marginStart="8dp">
+          -
+          -                        <TextClock
+          -                            android:id="@+id/ampm"
+          -                            android:layout_width="wrap_content"
+          -                            android:layout_height="wrap_content"
+          -                            android:layout_gravity="top|start"
+          -                            android:includeFontPadding="false"
+          -                            android:format12Hour="a"
+          -                            android:format24Hour=""
+          -                            android:textColor="#B3FFFFFF"
+          -                            android:textSize="15sp"
+          -                            android:fontFamily="@font/outfit"
+          -                            android:fontVariationSettings="'wght' 500"
+          -                            android:letterSpacing="0.08"
+          -                            android:textAllCaps="true" />
+          -
+          -                        <LinearLayout
+          -                            android:id="@+id/dateBlock"
+          -                            android:layout_width="match_parent"
+          -                            android:layout_height="wrap_content"
+          -                            android:layout_gravity="bottom"
+          -                            android:orientation="vertical">
+          -
+          -                            <!-- Shamsi date ("27 Mehr 1405"), shown when shamsi_date is on. -->
+          -                            <TextView
+          -                                android:id="@+id/shamsiDate"
+          -                                android:gravity="left"
+          -                                android:layout_width="match_parent"
+          -                                android:layout_height="wrap_content"
+          -                                android:singleLine="true"
+          -                                android:ellipsize="end"
+          -                                android:textColor="#E6FFFFFF"
+          -                                android:textSize="17sp"
+          -                                android:fontFamily="@font/outfit"
+          -                                android:fontVariationSettings="'wght' 400"
+          -                                android:letterSpacing="0.02"
+          -                                android:includeFontPadding="false"
+          -                                android:visibility="gone" />
+          -
+          -                            <TextClock
+          -                                android:id="@+id/date"
+          -                                android:gravity="left"
+          -                                android:layout_width="match_parent"
+          -                                android:layout_height="wrap_content"
+          -                                android:singleLine="true"
+          -                                android:ellipsize="end"
+          -                                android:includeFontPadding="false"
+          -                                android:format12Hour="@string/date_format"
+          -                                android:format24Hour="@string/date_format"
+          -                                android:textColor="#A6FFFFFF"
+          -                                android:textSize="14sp"
+          -                                android:fontFamily="@font/outfit"
+          -                                android:fontVariationSettings="'wght' 400"
+          -                                android:letterSpacing="0.14"
+          -                                android:textAllCaps="true" />
+          -                        </LinearLayout>
+          -                    </FrameLayout>
+          -                </LinearLayout>
+          -            </LinearLayout>
+          +                android:layout_marginEnd="12dp"
+          +                android:gravity="start|center_vertical"
+          +                android:singleLine="true"
+          +                android:ellipsize="end"
+          +                android:format12Hour="h:mm a   ·   EEEE, d MMMM"
+          +                android:format24Hour="HH:mm   ·   EEEE, d MMMM"
+          +                android:fontFamily="@font/outfit"
+          +                android:textSize="12.75sp"
+          +                android:shadowColor="#EE000000"
+          +                android:shadowRadius="6"
+          +                android:shadowDy="2"
+          +                android:textColor="#FFFFFFFF" />
+ 
+                       <LinearLayout
+                           android:id="@+id/topButtons"
+                           android:layout_width="wrap_content"
+                           android:layout_height="wrap_content"
+                           android:layout_alignParentEnd="true"
+          -                android:layout_alignBottom="@id/leftBlock"
+          +                android:layout_alignParentTop="true"
+                           android:layout_marginBottom="6dp"
+                           android:orientation="horizontal">
+ 
+          -                <TextView
+          -                    android:id="@+id/btnInputs"
+          -                    style="@style/TopMenuButton"
+          -                    android:text="@string/inputs"
+          -                    android:drawableStart="@drawable/ic_input"
+          -                    android:nextFocusDown="@+id/grid" />
+          -
+          -                <TextView
+          -                    android:id="@+id/btnWifi"
+          -                    style="@style/TopMenuButton"
+          -                    android:maxWidth="180dp"
+          -                    android:singleLine="true"
+          -                    android:ellipsize="end"
+          -                    android:text="@string/wifi"
+          -                    android:drawableStart="@drawable/ic_wifi"
+          -                    android:nextFocusDown="@+id/grid" />
+          -
+          -                <TextView
+          -                    android:id="@+id/btnSettings"
+          -                    style="@style/TopMenuButton"
+          -                    android:layout_width="42dp"
+          -                    android:paddingStart="10dp"
+          -                    android:paddingEnd="0dp"
+          -                    android:drawablePadding="0dp"
+          -                    android:contentDescription="@string/settings"
+          -                    android:drawableStart="@drawable/ic_settings"
+          -                    android:nextFocusDown="@+id/grid" />
+          +                <TextView android:id="@+id/btnWifi" style="@style/TopMenuButton"
+          +                    android:layout_width="35.7dp" android:maxWidth="142dp"
+          +                    android:paddingStart="8.5dp" android:paddingEnd="8.5dp"
+          +                    android:drawablePadding="0dp" android:drawableStart="@drawable/ic_wifi"
+          +                    android:contentDescription="Wi-Fi" android:singleLine="true"
+          +                    android:ellipsize="end" android:nextFocusDown="@+id/grid" />
+          +                <TextView android:id="@+id/btnBluetooth" style="@style/TopMenuButton"
+          +                    android:layout_width="35.7dp" android:maxWidth="142dp"
+          +                    android:paddingStart="8.5dp" android:paddingEnd="8.5dp"
+          +                    android:drawablePadding="0dp" android:drawableStart="@drawable/ic_bt_link"
+          +                    android:contentDescription="Bluetooth" android:singleLine="true"
+          +                    android:ellipsize="end" android:nextFocusDown="@+id/grid" />
+          +                <TextView android:id="@+id/btnSettings" style="@style/TopMenuButton"
+          +                    android:layout_width="35.7dp" android:maxWidth="142dp"
+          +                    android:paddingStart="8.5dp" android:paddingEnd="8.5dp"
+          +                    android:drawablePadding="0dp" android:drawableStart="@drawable/ic_settings"
+          +                    android:contentDescription="@string/settings" android:singleLine="true"
+          +                    android:ellipsize="end" android:nextFocusDown="@+id/grid" />
+                       </LinearLayout>
+                   </RelativeLayout>
+ 
+                   <!-- The wrapper clips at the grid's edge; the grid itself must not clip so scaled tiles can overflow their cells. -->
+          -        <com.gathin.tvhome.FadeTopFrame
+          +        <FrameLayout
+                       android:id="@+id/gridWrap"
+                       android:layout_width="match_parent"
+                       android:layout_height="0dp"
+          @@ -234,13 +79,13 @@
+                           android:layout_width="match_parent"
+                           android:layout_height="match_parent"
+                           android:paddingTop="10dp"
+          -                android:paddingBottom="40dp"
+          +                android:paddingBottom="10dp"
+                           android:clipToPadding="false"
+                           android:clipChildren="false"
+                           android:overScrollMode="never"
+                           android:scrollbars="none"
+                           android:descendantFocusability="afterDescendants" />
+          -        </com.gathin.tvhome.FadeTopFrame>
+          +        </FrameLayout>
+               </LinearLayout>
+ 
+               <!-- The single floating glass highlight that springs between tiles. -->
+          diff --git a/launcher/app/src/main/res/values/config.xml b/launcher/app/src/main/res/values/config.xml
+          index 60f29ef..483a37a 100644
+          --- a/launcher/app/src/main/res/values/config.xml
+          +++ b/launcher/app/src/main/res/values/config.xml
+          @@ -18,6 +18,11 @@
+ 
+               <!-- Apps never shown as tiles (e.g. the Live TV app, which the Inputs menu already covers). -->
+               <string-array name="hidden_apps">
+          +        <item>com.gathin.tvhome.goojodoq.v6</item>
+          +        <item>com.gathin.tvhome.goojodoq.v5</item>
+          +        <item>com.gathin.tvhome.goojodoq.v4</item>
+          +        <item>com.gathin.tvhome.goojodoq.v3</item>
+          +        <item>com.gathin.tvhome.goojodoq.v2</item>
+                   <item>com.mediatek.wwtv.tvcenter</item>
+                   <item>com.mitv.gallery</item>
+               </string-array>
+          @@ -64,7 +69,7 @@
+ 
+               <!-- Tiles per row in the grid; the dock always has this many slots. Tiles are 180dp wide at 4 columns and
+                    shrink to fit from 5 up (about 144dp at 5, 117dp at 6 on a 1080p TV). -->
+          -    <integer name="columns">4</integer>
+          +    <integer name="columns">5</integer>
+ 
+               <!-- "Default home" tile that opens Android's home-screen picker, for TVs whose settings have one
+                    (most Android TVs don't; the tile only appears when the page exists). Off by default. -->
+          diff --git a/launcher/app/src/main/res/values/styles.xml b/launcher/app/src/main/res/values/styles.xml
+          index 0bdf27c..bdb44ce 100644
+          --- a/launcher/app/src/main/res/values/styles.xml
+          +++ b/launcher/app/src/main/res/values/styles.xml
+          @@ -13,17 +13,17 @@
+               <!-- Frosted pill, tvOS style. -->
+               <style name="TopButtonBase">
+                   <item name="android:layout_width">wrap_content</item>
+          -        <item name="android:layout_height">42dp</item>
+          -        <item name="android:layout_marginStart">10dp</item>
+          -        <item name="android:paddingStart">13.5dp</item>
+          -        <item name="android:paddingEnd">13.5dp</item>
+          +        <item name="android:layout_height">35.7dp</item>
+          +        <item name="android:layout_marginStart">8.5dp</item>
+          +        <item name="android:paddingStart">11.475dp</item>
+          +        <item name="android:paddingEnd">11.475dp</item>
+                   <item name="android:gravity">center</item>
+                   <item name="android:background">@drawable/pill_bg</item>
+                   <item name="android:textColor">@drawable/pill_text</item>
+          -        <item name="android:textSize">15sp</item>
+          +        <item name="android:textSize">12.75sp</item>
+                   <item name="android:fontFamily">@font/outfit</item>
+                   <item name="android:letterSpacing">0.01</item>
+          -        <item name="android:drawablePadding">7dp</item>
+          +        <item name="android:drawablePadding">5.95dp</item>
+                   <item name="android:drawableTint">@drawable/pill_text</item>
+                   <item name="android:focusable">true</item>
+                   <item name="android:clickable">true</item>
+          GLASS_END
+      - name: Run tests and build
+        working-directory: launcher
+        run: bash gradlew testReleaseUnitTest assembleRelease --stacktrace
+      - name: Check APK and test package
+        run: |
+          set -eu
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          apk="launcher/app/build/outputs/apk/release/app-release.apk"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt" dump badging "$apk" > /tmp/apk-info
+          head -1 /tmp/apk-info
+          grep -Fq "package: name='com.gathin.tvhome.goojodoq.v7'" /tmp/apk-info
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > /tmp/v7-manifest
+          grep -Fq 'com.gathin.tvhome.MainActivity' /tmp/v7-manifest
+          grep -Fq 'android:directBootAware' /tmp/v7-manifest
+          cp "$apk" GOOJODOQ-Home-v7.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GOOJODOQ-Home-v7
+          path: GOOJODOQ-Home-v7.apk
+          if-no-files-found: error
